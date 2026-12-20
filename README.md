@@ -121,6 +121,8 @@ You can also encrypt with a passphrase (`--encrypt-passphrase`) and unlock with 
 
 ## Tests and benchmarks
 
+See [BENCHMARKS.md](BENCHMARKS.md) for measured pack sizes, compression ratios, encryption overhead, and retrieval speeds across `ripgrep`, `flask`, `JellyEmu`, and `Lore`, plus scripts in [benchmarks/](benchmarks/) to test your own repo.
+
 ```sh
 cargo test
 lore eval --cases eval/cases.json --pack jellyemu
