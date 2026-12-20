@@ -1,0 +1,21 @@
+# Example Lore Workspace Sync Manifest
+# Run: lore sync examples/lore.workspace.toml
+
+resources = "resources"
+
+[[pack]]
+source = "https://github.com/grimmdev/Lore"
+name = "lore"
+title = "Lore FAQ Agent"
+depth = "source"
+github_issues = "closed"
+github_releases = true
+max_issues = 40
+
+[[pack]]
+source = "../my-private-backend"
+name = "backend-public-faq"
+title = "Backend Public FAQ"
+depth = "surface"
+# encrypt_to = "keys/team.pub"
+# sign = "keys/release.key"

@@ -431,3 +431,135 @@ pub fn scrub_line_with_policy(
 
     (line.to_string(), false)
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspacePackSpec {
+    pub source: String,
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub depth: Option<DepthTier>,
+    pub github_issues: Option<String>,
+    pub github_releases: Option<bool>,
+    pub github_discussions: Option<bool>,
+    pub max_issues: Option<usize>,
+    pub encrypt_to: Option<String>,
+    pub sign: Option<String>,
+    pub docs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceManifest {
+    pub resources: String,
+    pub packs: Vec<WorkspacePackSpec>,
+}
+
+impl Default for WorkspaceManifest {
+    fn default() -> Self {
+        Self {
+            resources: "resources".to_string(),
+            packs: Vec::new(),
+        }
+    }
+}
+
+/// Parses a `lore.workspace.toml` manifest with `resources` and `[[pack]]` sections.
+pub fn parse_workspace_manifest(raw: &str) -> Result<WorkspaceManifest, String> {
+    let mut manifest = WorkspaceManifest::default();
+    let mut current: Option<WorkspacePackSpec> = None;
+
+    for (line_idx, raw_line) in raw.lines().enumerate() {
+        let stripped = raw_line.split('#').next().unwrap_or("").trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        if stripped == "[[pack]]" {
+            if let Some(pack) = current.take() {
+                if pack.source.is_empty() {
+                    return Err(format!(
+                        "lore.workspace.toml: [[pack]] before line {} is missing 'source'",
+                        line_idx + 1
+                    ));
+                }
+                manifest.packs.push(pack);
+            }
+            current = Some(WorkspacePackSpec::default());
+            continue;
+        }
+        let Some((k_raw, v_raw)) = stripped.split_once('=') else {
+            return Err(format!(
+                "lore.workspace.toml line {}: expected key = value or [[pack]]",
+                line_idx + 1
+            ));
+        };
+        let key = k_raw.trim();
+        let val = v_raw.trim();
+        let unquote = |s: &str| -> String {
+            s.trim()
+                .trim_matches('"')
+                .trim_matches('\'')
+                .trim()
+                .to_string()
+        };
+
+        if let Some(ref mut pack) = current {
+            match key {
+                "source" => pack.source = unquote(val),
+                "name" | "slug" => pack.name = Some(unquote(val)),
+                "title" => pack.title = Some(unquote(val)),
+                "depth" => pack.depth = Some(DepthTier::parse(&unquote(val))?),
+                "github_issues" => pack.github_issues = Some(unquote(val)),
+                "github_releases" => pack.github_releases = Some(unquote(val) == "true"),
+                "github_discussions" => pack.github_discussions = Some(unquote(val) == "true"),
+                "max_issues" => {
+                    pack.max_issues = Some(unquote(val).parse::<usize>().map_err(|_| {
+                        format!("lore.workspace.toml line {}: invalid max_issues", line_idx + 1)
+                    })?);
+                }
+                "encrypt_to" => pack.encrypt_to = Some(unquote(val)),
+                "sign" => pack.sign = Some(unquote(val)),
+                "docs" => {
+                    if val.starts_with('[') && val.ends_with(']') {
+                        for item in val[1..val.len() - 1].split(',') {
+                            let s = unquote(item);
+                            if !s.is_empty() {
+                                pack.docs.push(s);
+                            }
+                        }
+                    } else {
+                        let s = unquote(val);
+                        if !s.is_empty() {
+                            pack.docs.push(s);
+                        }
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "lore.workspace.toml line {}: unknown [[pack]] key '{}'",
+                        line_idx + 1,
+                        other
+                    ));
+                }
+            }
+        } else {
+            match key {
+                "resources" => manifest.resources = unquote(val),
+                other => {
+                    return Err(format!(
+                        "lore.workspace.toml line {}: unknown top-level key '{}'",
+                        line_idx + 1,
+                        other
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(pack) = current {
+        if pack.source.is_empty() {
+            return Err("lore.workspace.toml: last [[pack]] is missing 'source'".to_string());
+        }
+        manifest.packs.push(pack);
+    }
+
+    Ok(manifest)
+}

@@ -102,6 +102,15 @@ jobs:
       - name: Stage binary artifact
         shell: bash
         run: cp "${{ matrix.bin }}" "${{ matrix.asset }}"
+      - name: Smoke test native binary
+        shell: bash
+        run: |
+          ./"${{ matrix.asset }}" --version
+          mkdir -p /tmp/lore-smoke
+          ./"${{ matrix.asset }}" pack . --name lore-smoke --depth docs -o /tmp/lore-smoke/lore-smoke.lore
+          ./"${{ matrix.asset }}" audit /tmp/lore-smoke/lore-smoke.lore
+          ./"${{ matrix.asset }}" search --resources /tmp/lore-smoke "Lore knowledge pack"
+          rm -rf /tmp/lore-smoke
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

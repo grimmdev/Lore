@@ -118,6 +118,7 @@ pub fn classify_file(rel_path: &str) -> Option<(ChunkKind, &'static str)> {
     let base_kind_lang = match ext {
         "md" | "mdx" | "markdown" => (ChunkKind::Doc, "markdown"),
         "rst" | "adoc" | "txt" => (ChunkKind::Doc, "text"),
+        "pdf" => (ChunkKind::Doc, "pdf"),
         "html" | "htm" => (ChunkKind::Ui, "html"),
         "tsx" | "jsx" => (ChunkKind::Ui, "tsx"),
         "vue" | "svelte" => (ChunkKind::Ui, "vue"),
@@ -349,19 +350,36 @@ pub fn ingest_sources(
             DepthTier::Deep => {}
         }
 
+        let max_bytes = if lang == "pdf" {
+            4 * 1024 * 1024
+        } else {
+            MAX_FILE_BYTES
+        };
         let Ok(meta) = fs::metadata(&full_path) else {
             continue;
         };
-        if meta.len() == 0 || meta.len() > MAX_FILE_BYTES {
+        if meta.len() == 0 || meta.len() > max_bytes {
             continue;
         }
         let Ok(bytes) = fs::read(&full_path) else {
             continue;
         };
-        if bytes.iter().take(8192).any(|&b| b == 0) {
-            continue;
-        }
-        let content = String::from_utf8_lossy(&bytes);
+        let extracted_pdf_text: String;
+        let content_cow: std::borrow::Cow<'_, str> = if lang == "pdf" {
+            match pdf_extract::extract_text_from_mem(&bytes) {
+                Ok(txt) if !txt.trim().is_empty() => {
+                    extracted_pdf_text = txt;
+                    std::borrow::Cow::Borrowed(&extracted_pdf_text)
+                }
+                _ => continue,
+            }
+        } else {
+            if bytes.iter().take(8192).any(|&b| b == 0) {
+                continue;
+            }
+            String::from_utf8_lossy(&bytes)
+        };
+        let content = content_cow.as_ref();
         if has_private_key_block(&content) {
             redacted_items += 1;
             continue;
@@ -1805,6 +1823,10 @@ fn chunk_source_code(
     for (idx, raw) in lines.iter().enumerate() {
         let line_no = (idx + 1) as u32;
         let trimmed = raw.trim();
+        // Skip leading license/copyright header noise in first 25 lines
+        if line_no <= 25 && is_license_boilerplate_line(trimmed) {
+            continue;
+        }
         if trimmed.is_empty() {
             if buf_chars >= 520 {
                 let scope = format_scope(&current_type, &current_member);
@@ -1892,6 +1914,19 @@ fn chunk_source_code(
     let scope = format_scope(&current_type, &current_member);
     emit_window_chunk(file_id, code_kind, &scope, &mut buf, &mut buf_chars, &mut chunks, false);
     chunks
+}
+
+fn is_license_boilerplate_line(trimmed: &str) -> bool {
+    if !(trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/*") || trimmed.starts_with('*')) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.contains("spdx-license-identifier")
+        || lower.contains("copyright (c)")
+        || lower.contains("copyright ©")
+        || lower.contains("all rights reserved")
+        || lower.contains("licensed under the ")
+        || lower.contains("permission is hereby granted, free of charge")
 }
 
 fn clean_code_line(trimmed: &str) -> String {

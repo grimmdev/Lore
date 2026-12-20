@@ -43,6 +43,14 @@ pub struct GapEntry {
     pub last_seen_unix: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromotedFaq {
+    pub pack: String,
+    pub question: String,
+    pub answer: String,
+    pub created_unix: u64,
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct EngineMetrics {
     pub total_queries: u64,
@@ -65,6 +73,8 @@ pub struct RagEngine {
     pub auto_synthesize: bool,
     cache: Mutex<(u64, VecDeque<(String, AnswerResult)>)>,
     telemetry: Mutex<TelemetryState>,
+    promoted_faqs: Mutex<Vec<PromotedFaq>>,
+    promoted_path: Option<PathBuf>,
 }
 
 impl RagEngine {
@@ -87,6 +97,12 @@ impl RagEngine {
         gaps_log_path: Option<PathBuf>,
     ) -> Self {
         let gen = registry.generation();
+        let promoted_path = Some(registry.resources_dir().join(".promoted-faqs.json"));
+        let promoted_list = promoted_path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<Vec<PromotedFaq>>(&raw).ok())
+            .unwrap_or_default();
         Self {
             registry,
             llm,
@@ -99,7 +115,61 @@ impl RagEngine {
                 gaps: BTreeMap::new(),
                 gaps_log_path,
             }),
+            promoted_faqs: Mutex::new(promoted_list),
+            promoted_path,
         }
+    }
+
+    pub fn promote_gap(&self, pack: &str, question: &str, answer: &str) -> Result<PromotedFaq, String> {
+        let q_norm: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+        let a_trimmed = answer.trim();
+        let p_trimmed = if pack.trim().is_empty() { "auto" } else { pack.trim() };
+        if q_norm.is_empty() || a_trimmed.is_empty() {
+            return Err("Both 'question' and 'answer' must be non-empty".to_string());
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let entry = PromotedFaq {
+            pack: p_trimmed.to_string(),
+            question: q_norm.clone(),
+            answer: a_trimmed.to_string(),
+            created_unix: now,
+        };
+        let norm_key = normalize_faq_key(&q_norm);
+        {
+            let mut faqs = self.promoted_faqs.lock().unwrap();
+            if let Some(existing) = faqs.iter_mut().find(|f| {
+                f.pack.eq_ignore_ascii_case(&entry.pack)
+                    && normalize_faq_key(&f.question) == norm_key
+            }) {
+                *existing = entry.clone();
+            } else {
+                faqs.push(entry.clone());
+            }
+            if let Some(ref path) = self.promoted_path {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Ok(json) = serde_json::to_string_pretty(&*faqs) {
+                    let _ = std::fs::write(path, json);
+                }
+            }
+        }
+        {
+            let mut t = self.telemetry.lock().unwrap();
+            let lower_q = q_norm.to_ascii_lowercase();
+            t.gaps.retain(|k, v| {
+                !(v.question.to_ascii_lowercase() == lower_q
+                    && (p_trimmed == "auto" || k.starts_with(&format!("{}\0", p_trimmed))))
+            });
+        }
+        {
+            let mut c = self.cache.lock().unwrap();
+            c.1.clear();
+        }
+        Ok(entry)
     }
 
     pub fn telemetry_snapshot(&self) -> serde_json::Value {
@@ -226,6 +296,24 @@ impl RagEngine {
                 abstained: true,
                 strategy: "abstain".to_string(),
             });
+        }
+
+        // 0. Check maintainer-promoted Gap-to-FAQ answers
+        {
+            let q_key = normalize_faq_key(question);
+            let faqs = self.promoted_faqs.lock().unwrap();
+            if let Some(hit) = faqs.iter().find(|f| {
+                (f.pack == target_model || target_model == "auto" || f.pack == "auto")
+                    && normalize_faq_key(&f.question) == q_key
+            }) {
+                return Ok(AnswerResult {
+                    pack: hit.pack.clone(),
+                    content: hit.answer.clone(),
+                    sources: Vec::new(),
+                    abstained: false,
+                    strategy: "promoted-faq".to_string(),
+                });
+            }
         }
 
         // 1. Check compile-time source-anchored facts unless explicitly forcing LLM mode
@@ -650,6 +738,51 @@ fn handle_connection(stream: &mut TcpStream, engine: &RagEngine) {
         return;
     }
 
+    if method == "POST" && (path == "/v1/gaps/promote" || path == "/gaps/promote") {
+        let content_len: usize = headers
+            .iter()
+            .find(|(k, _)| k == "content-length")
+            .and_then(|(_, v)| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        if content_len == 0 || content_len > MAX_HTTP_BODY {
+            write_error(stream, 400, "Invalid Content-Length for /v1/gaps/promote", None);
+            return;
+        }
+        let mut body = vec![0u8; content_len];
+        if reader.read_exact(&mut body).is_err() {
+            write_error(stream, 400, "Failed reading request body", None);
+            return;
+        }
+        #[derive(Deserialize)]
+        struct PromoteReq {
+            pack: Option<String>,
+            question: String,
+            answer: String,
+        }
+        let req: PromoteReq = match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(e) => {
+                write_error(stream, 400, &format!("Invalid JSON: {}", e), None);
+                return;
+            }
+        };
+        match engine.promote_gap(
+            req.pack.as_deref().unwrap_or("auto"),
+            &req.question,
+            &req.answer,
+        ) {
+            Ok(entry) => {
+                write_json(
+                    stream,
+                    200,
+                    &serde_json::json!({ "ok": true, "promoted": entry }),
+                );
+            }
+            Err(e) => write_error(stream, 400, &e, None),
+        }
+        return;
+    }
+
     if method != "POST" || (path != "/v1/chat/completions" && path != "/chat/completions") {
         write_error(stream, 404, "Not found", None);
         return;
@@ -1006,11 +1139,27 @@ const LORE_INSPECTOR_HTML: &str = r##"<!doctype html>
   <div class="card" style="margin-top:16px">
     <h2>Query Metrics &amp; Unanswered Gaps</h2>
     <div id="metricsLine" style="font-size:13px;color:var(--muted);margin-bottom:10px"></div>
-    <table><thead><tr><th>Pack</th><th>Unanswered Question</th><th>Count</th></tr></thead><tbody id="gapsBody"></tbody></table>
+    <table><thead><tr><th>Pack</th><th>Unanswered Question</th><th>Count</th><th>Action</th></tr></thead><tbody id="gapsBody"></tbody></table>
   </div>
 </div>
 <script>
 function headers(){ const k=document.getElementById('apiKey').value.trim(); const h={'Content-Type':'application/json'}; if(k) h['Authorization']='Bearer '+k; return h; }
+async function promoteGap(pack, question){
+  const answer = window.prompt('Enter the verified FAQ answer for:\n\n' + question);
+  if(!answer || !answer.trim()) return;
+  const r = await fetch('/v1/gaps/promote', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({pack, question, answer: answer.trim()})
+  });
+  if(r.ok){
+    document.getElementById('answerBox').textContent = 'Promoted FAQ for "' + question + '" in pack "' + pack + '".';
+    refresh();
+  } else {
+    const d = await r.json().catch(()=>({}));
+    alert('Promote failed: ' + (d.error && d.error.message || r.status));
+  }
+}
 async function refresh(){
   const h=await fetch('/health').then(r=>r.json());
   document.getElementById('statusBadge').textContent=h.mode+' | '+h.packs_loaded+' pack(s)';
@@ -1030,7 +1179,16 @@ async function refresh(){
       document.getElementById('metricsLine').textContent=`Queries: ${m.total_queries} | Cache: ${m.cache_hits} | LLM: ${m.llm_calls} | Abstentions: ${m.abstentions}`;
       const gb=document.getElementById('gapsBody'); gb.innerHTML='';
       for(const item of (g.top_unanswered||[])){
-        gb.innerHTML+=`<tr><td>${item.pack}</td><td>${item.question}</td><td>${item.count}</td></tr>`;
+        const tr=document.createElement('tr');
+        const tdP=document.createElement('td'); tdP.textContent=item.pack;
+        const tdQ=document.createElement('td'); tdQ.textContent=item.question;
+        const tdC=document.createElement('td'); tdC.textContent=String(item.count);
+        const tdA=document.createElement('td');
+        const btn=document.createElement('button'); btn.textContent='Promote'; btn.style.padding='4px 10px'; btn.style.fontSize='12px';
+        btn.onclick=()=>promoteGap(item.pack, item.question);
+        tdA.appendChild(btn);
+        tr.append(tdP, tdQ, tdC, tdA);
+        gb.appendChild(tr);
       }
     }
   } catch(e){}
@@ -1105,6 +1263,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+fn normalize_faq_key(q: &str) -> String {
+    q.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end_matches(&['?', '.', '!'][..])
+        .to_ascii_lowercase()
 }
 
 fn generate_completion_id(now: u64, seed_text: &str) -> String {

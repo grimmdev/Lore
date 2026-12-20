@@ -746,6 +746,41 @@ impl LorePack {
 
         refined.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
 
+        // Reciprocal Rank Fusion (RRF): blend BM25F rank with character 3-gram paraphrase similarity
+        if refined.len() > 1 {
+            let q_trigrams = char_trigrams(&contextualized);
+            if !q_trigrams.is_empty() {
+                let mut tri_ranked: Vec<(usize, f32)> = refined
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, h)| {
+                        let doc_tri = char_trigrams(&format!("{} {}", h.scope, h.text));
+                        (idx, trigram_dice(&q_trigrams, &doc_tri))
+                    })
+                    .collect();
+                tri_ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+                let mut tri_pos = vec![0usize; refined.len()];
+                for (rank, &(orig_idx, _)) in tri_ranked.iter().enumerate() {
+                    tri_pos[orig_idx] = rank;
+                }
+
+                let mut rrf_order: Vec<(usize, f32)> = (0..refined.len())
+                    .map(|bm25_rank| {
+                        let t_rank = tri_pos[bm25_rank];
+                        let rrf = (1.0 / (10.0 + bm25_rank as f32)) + (0.12 / (25.0 + t_rank as f32));
+                        (bm25_rank, rrf)
+                    })
+                    .collect();
+                rrf_order.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                let reordered: Vec<SearchHit> = rrf_order
+                    .into_iter()
+                    .map(|(idx, _)| refined[idx].clone())
+                    .collect();
+                refined = reordered;
+            }
+        }
+
         let mut selected: Vec<SearchHit> = Vec::new();
         for hit in refined {
             let overlaps = if hide_paths {
@@ -770,6 +805,28 @@ impl LorePack {
 
         selected
     }
+}
+
+fn char_trigrams(text: &str) -> HashSet<[u8; 3]> {
+    let norm: Vec<u8> = text
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() { b.to_ascii_lowercase() } else { b' ' })
+        .collect();
+    let mut set = HashSet::new();
+    for w in norm.windows(3) {
+        if w != [b' ', b' ', b' '] {
+            set.insert([w[0], w[1], w[2]]);
+        }
+    }
+    set
+}
+
+fn trigram_dice(a: &HashSet<[u8; 3]>, b: &HashSet<[u8; 3]>) -> f32 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let overlap = a.iter().filter(|g| b.contains(*g)).count() as f32;
+    (2.0 * overlap) / ((a.len() + b.len()) as f32)
 }
 
 fn needs_followup_carryover(question: &str) -> bool {

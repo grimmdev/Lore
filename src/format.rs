@@ -256,17 +256,70 @@ pub struct PackIndex {
 
 impl PackIndex {
     pub fn to_binary_blob(&self) -> Result<Vec<u8>, String> {
-        let meta_json = serde_json::to_vec(self)
-            .map_err(|e| format!("Failed serializing PackIndex metadata: {}", e))?;
-        let json_len = meta_json.len() as u32;
-        let mut buf = Vec::with_capacity(4 + meta_json.len() + self.postings.len());
-        buf.extend_from_slice(&json_len.to_le_bytes());
-        buf.extend_from_slice(&meta_json);
+        let manifest_json = serde_json::to_vec(&self.manifest)
+            .map_err(|e| format!("Failed serializing PackManifest: {}", e))?;
+        let mut buf = Vec::with_capacity(manifest_json.len() + self.chunks.len() * 20 + self.terms.len() * 14 + self.postings.len());
+        buf.extend_from_slice(b"LIDX");
+        write_varint(manifest_json.len() as u32, &mut buf);
+        buf.extend_from_slice(&manifest_json);
+        buf.extend_from_slice(&self.avg_chunk_tokens.to_le_bytes());
+
+        // Files
+        write_varint(self.files.len() as u32, &mut buf);
+        for f in &self.files {
+            write_str(&f.path, &mut buf);
+            write_str(&f.lang, &mut buf);
+            buf.push(f.kind as u8);
+            write_varint(f.lines, &mut buf);
+            write_varint(f.symbols.len() as u32, &mut buf);
+            for s in &f.symbols {
+                write_str(s, &mut buf);
+            }
+        }
+
+        // Clusters (delta-encoded offsets)
+        write_varint(self.clusters.len() as u32, &mut buf);
+        let mut prev_off = 0u64;
+        for c in &self.clusters {
+            let delta = c.offset.saturating_sub(prev_off);
+            prev_off = c.offset;
+            write_varint_u64(delta, &mut buf);
+            write_varint(c.compressed_len, &mut buf);
+            write_varint(c.raw_len, &mut buf);
+        }
+
+        // Chunks
+        write_varint(self.chunks.len() as u32, &mut buf);
+        for ch in &self.chunks {
+            write_varint(ch.file_id, &mut buf);
+            write_varint(ch.start_line, &mut buf);
+            write_varint(ch.end_line.saturating_sub(ch.start_line), &mut buf);
+            buf.push(ch.kind as u8);
+            write_str(&ch.scope, &mut buf);
+            write_varint(ch.cluster_id, &mut buf);
+            write_varint(ch.cluster_offset, &mut buf);
+            write_varint(ch.byte_len, &mut buf);
+            write_varint(ch.token_count as u32, &mut buf);
+        }
+
+        // Terms (prefix-free compact layout; postings_offset is reconstructed sequentially)
+        write_varint(self.terms.len() as u32, &mut buf);
+        for t in &self.terms {
+            write_str(&t.term, &mut buf);
+            write_varint(t.doc_freq, &mut buf);
+            write_varint(t.postings_len, &mut buf);
+        }
+
+        write_varint(self.postings.len() as u32, &mut buf);
         buf.extend_from_slice(&self.postings);
         Ok(buf)
     }
 
     pub fn from_binary_blob(blob: &[u8]) -> Result<Self, String> {
+        if blob.len() >= 4 && &blob[0..4] == b"LIDX" {
+            return Self::decode_lidx(&blob[4..]);
+        }
+        // Fallback for legacy JSON-header PackIndex blobs
         if blob.len() < 4 {
             return Err("Corrupted .lore index blob".to_string());
         }
@@ -279,6 +332,170 @@ impl PackIndex {
         idx.postings = blob[4 + json_len..].to_vec();
         Ok(idx)
     }
+
+    fn decode_lidx(b: &[u8]) -> Result<Self, String> {
+        let mut pos = 0usize;
+        let m_len = read_varint(b, &mut pos).ok_or("Invalid LIDX manifest length")? as usize;
+        if pos + m_len + 4 > b.len() {
+            return Err("Truncated LIDX manifest".to_string());
+        }
+        let manifest: PackManifest = serde_json::from_slice(&b[pos..pos + m_len])
+            .map_err(|e| format!("Invalid LIDX manifest JSON: {}", e))?;
+        pos += m_len;
+
+        let avg_chunk_tokens = f32::from_le_bytes(b[pos..pos + 4].try_into().unwrap());
+        pos += 4;
+
+        let file_count = read_varint(b, &mut pos).ok_or("Invalid LIDX file count")? as usize;
+        let mut files = Vec::with_capacity(file_count);
+        for _ in 0..file_count {
+            let path = read_str(b, &mut pos)?;
+            let lang = read_str(b, &mut pos)?;
+            let kind = chunk_kind_from_u8(*b.get(pos).ok_or("EOF")?)?;
+            pos += 1;
+            let lines = read_varint(b, &mut pos).ok_or("EOF")?;
+            let sym_cnt = read_varint(b, &mut pos).ok_or("EOF")? as usize;
+            let mut symbols = Vec::with_capacity(sym_cnt);
+            for _ in 0..sym_cnt {
+                symbols.push(read_str(b, &mut pos)?);
+            }
+            files.push(FileMeta {
+                path,
+                lang,
+                kind,
+                lines,
+                symbols,
+            });
+        }
+
+        let cluster_count = read_varint(b, &mut pos).ok_or("EOF")? as usize;
+        let mut clusters = Vec::with_capacity(cluster_count);
+        let mut cur_off = 0u64;
+        for _ in 0..cluster_count {
+            let delta = read_varint_u64(b, &mut pos).ok_or("EOF")?;
+            cur_off = cur_off.saturating_add(delta);
+            let compressed_len = read_varint(b, &mut pos).ok_or("EOF")?;
+            let raw_len = read_varint(b, &mut pos).ok_or("EOF")?;
+            clusters.push(ClusterEntry {
+                offset: cur_off,
+                compressed_len,
+                raw_len,
+            });
+        }
+
+        let chunk_count = read_varint(b, &mut pos).ok_or("EOF")? as usize;
+        let mut chunks = Vec::with_capacity(chunk_count);
+        for _ in 0..chunk_count {
+            let file_id = read_varint(b, &mut pos).ok_or("EOF")?;
+            let start_line = read_varint(b, &mut pos).ok_or("EOF")?;
+            let span = read_varint(b, &mut pos).ok_or("EOF")?;
+            let kind = chunk_kind_from_u8(*b.get(pos).ok_or("EOF")?)?;
+            pos += 1;
+            let scope = read_str(b, &mut pos)?;
+            let cluster_id = read_varint(b, &mut pos).ok_or("EOF")?;
+            let cluster_offset = read_varint(b, &mut pos).ok_or("EOF")?;
+            let byte_len = read_varint(b, &mut pos).ok_or("EOF")?;
+            let token_count = read_varint(b, &mut pos).ok_or("EOF")? as u16;
+            chunks.push(ChunkMeta {
+                file_id,
+                start_line,
+                end_line: start_line.saturating_add(span),
+                kind,
+                scope,
+                cluster_id,
+                cluster_offset,
+                byte_len,
+                token_count,
+            });
+        }
+
+        let term_count = read_varint(b, &mut pos).ok_or("EOF")? as usize;
+        let mut terms = Vec::with_capacity(term_count);
+        let mut p_off = 0u32;
+        for _ in 0..term_count {
+            let term = read_str(b, &mut pos)?;
+            let doc_freq = read_varint(b, &mut pos).ok_or("EOF")?;
+            let postings_len = read_varint(b, &mut pos).ok_or("EOF")?;
+            terms.push(TermEntry {
+                term,
+                doc_freq,
+                postings_offset: p_off,
+                postings_len,
+            });
+            p_off = p_off.saturating_add(postings_len);
+        }
+
+        let postings_total = read_varint(b, &mut pos).ok_or("EOF")? as usize;
+        if pos + postings_total > b.len() {
+            return Err("Truncated LIDX postings".to_string());
+        }
+        let postings = b[pos..pos + postings_total].to_vec();
+
+        Ok(Self {
+            manifest,
+            files,
+            chunks,
+            clusters,
+            avg_chunk_tokens,
+            terms,
+            postings,
+        })
+    }
+}
+
+fn chunk_kind_from_u8(v: u8) -> Result<ChunkKind, String> {
+    match v {
+        0 => Ok(ChunkKind::Faq),
+        1 => Ok(ChunkKind::FactCard),
+        2 => Ok(ChunkKind::Doc),
+        3 => Ok(ChunkKind::Ui),
+        4 => Ok(ChunkKind::Config),
+        5 => Ok(ChunkKind::Signature),
+        6 => Ok(ChunkKind::Code),
+        7 => Ok(ChunkKind::Test),
+        other => Err(format!("Unknown ChunkKind {}", other)),
+    }
+}
+
+fn write_str(s: &str, out: &mut Vec<u8>) {
+    write_varint(s.len() as u32, out);
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn read_str(b: &[u8], pos: &mut usize) -> Result<String, String> {
+    let len = read_varint(b, pos).ok_or("Invalid string varint")? as usize;
+    if *pos + len > b.len() {
+        return Err("String exceeds LIDX buffer".to_string());
+    }
+    let s = String::from_utf8_lossy(&b[*pos..*pos + len]).into_owned();
+    *pos += len;
+    Ok(s)
+}
+
+fn write_varint_u64(mut value: u64, out: &mut Vec<u8>) {
+    while value >= 0x80 {
+        out.push(((value as u8) & 0x7F) | 0x80);
+        value >>= 7;
+    }
+    out.push(value as u8);
+}
+
+fn read_varint_u64(bytes: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut result = 0u64;
+    let mut shift = 0u32;
+    while *pos < bytes.len() {
+        let b = bytes[*pos];
+        *pos += 1;
+        result |= ((b & 0x7F) as u64) << shift;
+        if b & 0x80 == 0 {
+            return Some(result);
+        }
+        shift += 7;
+        if shift >= 70 {
+            return None;
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -274,6 +274,7 @@ impl CpuLlmClient {
             ],
             "max_tokens": 160,
             "temperature": 0.0,
+            "cache_prompt": true,
             "stream": false
         });
 

@@ -57,8 +57,11 @@ lore pack https://github.com/owner/repo --github-issues closed --github-releases
 # Pack a static/HTML documentation website (via sitemap.xml or same-origin crawl)
 lore pack https://docs.example.com --max-pages 40 -o resources/docs.lore
 
-# Or pass local extra docs, OpenAPI specs, or exported JSON
-lore pack ../my-project --docs ./openapi.json --docs ./discussions.json
+# Or pass local extra docs, PDFs, OpenAPI specs, or exported JSON
+lore pack ../my-project --docs ./manual.pdf --docs ./openapi.json
+
+# Or sync an entire multi-repo workspace from one manifest
+lore sync examples/lore.workspace.toml
 ```
 
 ### Query from the CLI
@@ -134,12 +137,54 @@ You can also encrypt with a passphrase (`--encrypt-passphrase`) and unlock with 
 You can run the same `resources/` folder in whichever mode fits your workflow:
 
 - **CLI**: `lore search "..."` or `lore ask "..."`
-- **OpenAI HTTP API + Web Inspector (`/ui`)**: `lore serve --resources ./resources` (includes `/v1/chat/completions`, `/v1/models`, `/v1/gaps`, and `/ui`)
+- **OpenAI HTTP API + Web Inspector (`/ui`)**: `lore serve --resources ./resources` (includes `/v1/chat/completions`, `/v1/models`, `/v1/gaps`, one-click `/v1/gaps/promote` FAQ promotion, and `/ui`)
 - **MCP Server (Claude Desktop, Cursor, Antigravity, VS Code)**: `lore mcp --resources ./resources`
 - **Bot Mode**:
   - Discord Gateway bot: `lore bot --discord-token $DISCORD_BOT_TOKEN --resources ./resources`
   - Slack / Mattermost / generic HTTP webhook bot: `lore bot --bind 127.0.0.1 --port 8090`
 - **Auto-Sync**: `lore serve --sync gh:owner/repo --sync-interval 3600` to refresh a remote repo pack on a schedule.
+
+### Syncing multiple repos with `lore sync`
+
+If you run one FAQ bot across several repos or doc sites, put them in a `lore.workspace.toml` file (see [examples/lore.workspace.toml](examples/lore.workspace.toml)) and pack everything into `resources/` in one command:
+
+```toml
+resources = "resources"
+
+[[pack]]
+source = "https://github.com/grimmdev/Lore"
+name = "lore"
+title = "Lore FAQ Agent"
+depth = "source"
+github_issues = "closed"
+github_releases = true
+
+[[pack]]
+source = "../private-backend"
+name = "backend-faq"
+depth = "surface"
+docs = ["./manual.pdf"]
+```
+
+```sh
+lore sync examples/lore.workspace.toml
+```
+
+### Closing unanswered questions (`/ui` and `/v1/gaps/promote`)
+
+When `lore serve` runs, any question the bot abstains on is tracked in `GET /v1/gaps` and shown in the Web Inspector at `http://127.0.0.1:8080/ui`.
+
+1. Open `/ui` in your browser and look under **Query Metrics & Unanswered Gaps**.
+2. Click **Promote** next to any unanswered question and type the verified answer.
+3. Lore immediately saves it to `resources/.promoted-faqs.json` and answers that question right away on the next query without rebuilding the `.lore` pack.
+
+You can also promote via HTTP:
+
+```sh
+curl -X POST http://127.0.0.1:8080/v1/gaps/promote \
+  -H "Content-Type: application/json" \
+  -d '{"pack":"my-project","question":"How do I reset the watchdog?","answer":"Hold RESET low for 3 seconds."}'
+```
 
 ### Signing public packs (`ML-DSA-65 + Ed25519`)
 
@@ -161,7 +206,7 @@ lore eval --cases eval/cases.json --pack jellyemu
 lore eval --cases eval/exploratory.json --pack jellyemu
 ```
 
-On the 244-file JellyEmu repo:
-- Pack size: `1.39 MB` at `--depth source` (`283 KB` at `--depth surface`) vs `15.22 MB` for the old SQLite FTS5 index.
-- Exploratory benchmark (`eval/exploratory.json`): `12/12` at ~5.7 ms median latency.
-- Regression benchmark (`eval/cases.json`): `19/21` with zero hardcoded FAQ rules (`21/21` with [examples/jellyemu.facts.json](examples/jellyemu.facts.json)) at ~4.9 ms median latency.
+On the 206-file JellyEmu repo (`--depth source`):
+- Pack size: `1,296 KB` (`2.46x` compression over `3,262 KB` raw source) vs `15.22 MB` for the old SQLite FTS5 index.
+- Exploratory benchmark (`eval/exploratory.json`): `12/12` at `4.89 ms` median latency.
+- Regression benchmark (`eval/cases.json`): `19/21` with zero hardcoded FAQ rules (`21/21` with [examples/jellyemu.facts.json](examples/jellyemu.facts.json)) at `3.71 ms` median latency.

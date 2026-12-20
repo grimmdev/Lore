@@ -730,3 +730,114 @@ fn hybrid_pqc_signing_call_graph_mcp_and_ui_gap_telemetry() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn workspace_manifest_gap_promotion_and_license_stripping() {
+    use lore::format::DepthTier;
+    use lore::llm::{CpuLlmClient, RagMode};
+    use lore::pack::{compile_pack, PackBuildOptions};
+    use lore::policy::parse_workspace_manifest;
+    use lore::registry::PackRegistry;
+    use lore::search::LorePack;
+    use lore::server::{serve_listener, RagEngine};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    // 1. Parse lore.workspace.toml
+    let manifest_raw = r#"
+resources = "custom_resources"
+
+[[pack]]
+source = "https://github.com/grimmdev/Lore"
+name = "lore"
+title = "Lore FAQ"
+depth = "source"
+github_issues = "closed"
+github_releases = true
+max_issues = 25
+
+[[pack]]
+source = "../private-api"
+name = "private-faq"
+depth = "surface"
+docs = ["extra.md", "api.json"]
+"#;
+    let manifest = parse_workspace_manifest(manifest_raw).unwrap();
+    assert_eq!(manifest.resources, "custom_resources");
+    assert_eq!(manifest.packs.len(), 2);
+    assert_eq!(manifest.packs[0].depth, Some(DepthTier::Source));
+    assert_eq!(manifest.packs[0].github_releases, Some(true));
+    assert_eq!(manifest.packs[0].max_issues, Some(25));
+    assert_eq!(manifest.packs[1].depth, Some(DepthTier::Surface));
+    assert_eq!(manifest.packs[1].docs, vec!["extra.md", "api.json"]);
+
+    // 2. License header stripping & malformed PDF resilience at --depth source
+    let tmp = make_temp_dir("gap_promote");
+    let repo = tmp.join("repo");
+    let res = tmp.join("resources");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(&res).unwrap();
+
+    fs::write(
+        repo.join("src/engine.rs"),
+        "// Copyright (c) 2026 Example Corp\n// SPDX-License-Identifier: MIT\n// Licensed under the MIT License.\n\npub fn compute_checksum(input: &[u8]) -> u32 {\n    input.iter().map(|b| *b as u32).sum()\n}\n",
+    )
+    .unwrap();
+    fs::write(repo.join("broken.pdf"), b"not a valid pdf").unwrap();
+
+    let lore_file = res.join("demo.lore");
+    let mut opts = PackBuildOptions::minimal(repo.clone(), lore_file.clone());
+    opts.slug = Some("demo".to_string());
+    opts.depth = Some(DepthTier::Source);
+    compile_pack(&opts).unwrap();
+
+    let pack = LorePack::open(&lore_file).unwrap();
+    let hits = pack.search("compute_checksum", 3);
+    assert!(!hits.is_empty());
+    assert!(hits[0].text.contains("compute_checksum"));
+    assert!(!hits[0].text.contains("SPDX-License-Identifier"));
+
+    // 3. Gap-to-FAQ promotion via POST /v1/gaps/promote
+    let reg = Arc::new(PackRegistry::new(res.clone(), None).unwrap());
+    let llm = CpuLlmClient::new("http://127.0.0.1:9".to_string(), "none".to_string(), 0.5).unwrap();
+    let engine = Arc::new(RagEngine::new(
+        Arc::clone(&reg),
+        llm,
+        RagMode::Extractive,
+        String::new(),
+        false,
+    ));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let eng_srv = Arc::clone(&engine);
+    thread::spawn(move || serve_listener(listener, eng_srv));
+
+    let before = engine.answer("demo", "How do I reset the hardware watchdog?").unwrap();
+    assert!(before.abstained);
+
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+    let base = format!("http://127.0.0.1:{}", port);
+    let promo_resp: serde_json::Value = agent
+        .post(&format!("{}/v1/gaps/promote", base))
+        .send_json(serde_json::json!({
+            "pack": "demo",
+            "question": "How do I reset the hardware watchdog?",
+            "answer": "Hold the RESET pin low for 3 seconds or call watchdog_reset()."
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    assert_eq!(promo_resp["ok"], true);
+
+    let after = engine.answer("demo", "How do I reset the hardware watchdog?").unwrap();
+    assert!(!after.abstained);
+    assert_eq!(after.strategy, "promoted-faq");
+    assert!(after.content.contains("watchdog_reset()"));
+    assert!(res.join(".promoted-faqs.json").exists());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+

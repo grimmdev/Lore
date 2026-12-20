@@ -14,7 +14,7 @@ use lore::format::{CitationPolicy, DepthTier, PACK_EXTENSION};
 use lore::llm::{download_cpu_model, CpuLlmClient, ManagedLlamaProcess, RagMode};
 use lore::mcp::run_mcp_stdio;
 use lore::pack::{compile_pack, slugify, PackBuildOptions};
-use lore::policy::LorePolicy;
+use lore::policy::{parse_workspace_manifest, LorePolicy};
 use lore::registry::PackRegistry;
 use lore::remote::{
     fetch_github_discussions_faq, fetch_github_issues_faq, fetch_github_releases_md,
@@ -56,6 +56,7 @@ USAGE:
 
 COMMANDS:
   pack <SOURCE_OR_URL>       Compile a local repo, Git URL, or doc website into a .lore pack
+  sync [lore.workspace.toml] Compile all packs defined in a workspace manifest into resources/
   keygen                     Generate hybrid PQC encryption (--encrypt) or signing (--sign) keys
   sign <PACK.lore>           Sign a .lore pack with hybrid ML-DSA-65 + Ed25519
   audit <PACK.lore>          Verify zero leaked secrets, paths, or forbidden code in a .lore pack
@@ -147,6 +148,7 @@ fn main() -> ExitCode {
 fn dispatch(cmd: &str, rest: &[String]) -> Result<ExitCode, String> {
     match cmd {
         "pack" | "build" | "compile" => cmd_pack(rest),
+        "sync" => cmd_sync(rest),
         "keygen" => cmd_keygen(rest),
         "sign" => cmd_sign(rest),
         "audit" | "verify" => cmd_audit(rest),
@@ -1455,6 +1457,104 @@ fn build_llm_from_env() -> Result<CpuLlmClient, String> {
         .parse()
         .unwrap_or(8.0);
     CpuLlmClient::new(base_url, model, timeout)
+}
+
+fn cmd_sync(args: &[String]) -> Result<ExitCode, String> {
+    let mut manifest_path = PathBuf::from("lore.workspace.toml");
+    let mut resources_override: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--file" | "-f" => {
+                i += 1;
+                manifest_path = PathBuf::from(req_val(args, i, "--file")?);
+            }
+            "--resources" | "-r" => {
+                i += 1;
+                resources_override = Some(PathBuf::from(req_val(args, i, "--resources")?));
+            }
+            v if !v.starts_with('-') => {
+                manifest_path = PathBuf::from(v);
+            }
+            other => return Err(format!("Unknown option '{}' for 'lore sync'", other)),
+        }
+        i += 1;
+    }
+
+    let raw = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Failed reading '{}': {}", manifest_path.display(), e))?;
+    let manifest = parse_workspace_manifest(&raw)?;
+    if manifest.packs.is_empty() {
+        return Err(format!(
+            "No [[pack]] entries found in '{}'",
+            manifest_path.display()
+        ));
+    }
+
+    let res_dir = resources_override.unwrap_or_else(|| PathBuf::from(&manifest.resources));
+    std::fs::create_dir_all(&res_dir)
+        .map_err(|e| format!("Failed creating '{}': {}", res_dir.display(), e))?;
+
+    println!(
+        "Syncing {} pack(s) from '{}' into '{}'...",
+        manifest.packs.len(),
+        manifest_path.display(),
+        res_dir.display()
+    );
+
+    for (idx, spec) in manifest.packs.iter().enumerate() {
+        let mut pack_args = vec![spec.source.clone()];
+        let slug_name = spec
+            .name
+            .clone()
+            .unwrap_or_else(|| slugify(spec.source.rsplit(['/', '\\']).next().unwrap_or("pack")));
+        let out_file = res_dir.join(format!("{}.{}", slugify(&slug_name), PACK_EXTENSION));
+        pack_args.push("-o".to_string());
+        pack_args.push(out_file.to_string_lossy().to_string());
+        if let Some(ref n) = spec.name {
+            pack_args.push("--name".to_string());
+            pack_args.push(n.clone());
+        }
+        if let Some(ref t) = spec.title {
+            pack_args.push("--title".to_string());
+            pack_args.push(t.clone());
+        }
+        if let Some(d) = spec.depth {
+            pack_args.push("--depth".to_string());
+            pack_args.push(d.as_str().to_string());
+        }
+        if let Some(ref issues) = spec.github_issues {
+            pack_args.push("--github-issues".to_string());
+            pack_args.push(issues.clone());
+        }
+        if spec.github_releases == Some(true) {
+            pack_args.push("--github-releases".to_string());
+        }
+        if spec.github_discussions == Some(true) {
+            pack_args.push("--github-discussions".to_string());
+        }
+        if let Some(max_i) = spec.max_issues {
+            pack_args.push("--max-issues".to_string());
+            pack_args.push(max_i.to_string());
+        }
+        if let Some(ref enc) = spec.encrypt_to {
+            pack_args.push("--encrypt-to".to_string());
+            pack_args.push(enc.clone());
+        }
+        if let Some(ref sign) = spec.sign {
+            pack_args.push("--sign".to_string());
+            pack_args.push(sign.clone());
+        }
+        for doc in &spec.docs {
+            pack_args.push("--docs".to_string());
+            pack_args.push(doc.clone());
+        }
+
+        println!("[{}/{}] Packing '{}'...", idx + 1, manifest.packs.len(), spec.source);
+        let _ = cmd_pack(&pack_args)?;
+    }
+
+    Ok(ExitCode::SUCCESS)
 }
 
 fn req_val<'a>(args: &'a [String], idx: usize, flag: &str) -> Result<&'a str, String> {
