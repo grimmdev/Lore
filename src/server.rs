@@ -1,6 +1,8 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -33,6 +35,28 @@ pub struct AnswerResult {
     pub strategy: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct GapEntry {
+    pub pack: String,
+    pub question: String,
+    pub count: u64,
+    pub last_seen_unix: u64,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct EngineMetrics {
+    pub total_queries: u64,
+    pub abstentions: u64,
+    pub cache_hits: u64,
+    pub llm_calls: u64,
+}
+
+struct TelemetryState {
+    metrics: EngineMetrics,
+    gaps: BTreeMap<String, GapEntry>,
+    gaps_log_path: Option<PathBuf>,
+}
+
 pub struct RagEngine {
     pub registry: Arc<PackRegistry>,
     pub llm: CpuLlmClient,
@@ -40,6 +64,7 @@ pub struct RagEngine {
     pub api_key: String,
     pub auto_synthesize: bool,
     cache: Mutex<(u64, VecDeque<(String, AnswerResult)>)>,
+    telemetry: Mutex<TelemetryState>,
 }
 
 impl RagEngine {
@@ -50,6 +75,17 @@ impl RagEngine {
         api_key: String,
         auto_synthesize: bool,
     ) -> Self {
+        Self::with_gaps_log(registry, llm, mode, api_key, auto_synthesize, None)
+    }
+
+    pub fn with_gaps_log(
+        registry: Arc<PackRegistry>,
+        llm: CpuLlmClient,
+        mode: RagMode,
+        api_key: String,
+        auto_synthesize: bool,
+        gaps_log_path: Option<PathBuf>,
+    ) -> Self {
         let gen = registry.generation();
         Self {
             registry,
@@ -58,6 +94,74 @@ impl RagEngine {
             api_key,
             auto_synthesize,
             cache: Mutex::new((gen, VecDeque::with_capacity(ANSWER_CACHE_CAP))),
+            telemetry: Mutex::new(TelemetryState {
+                metrics: EngineMetrics::default(),
+                gaps: BTreeMap::new(),
+                gaps_log_path,
+            }),
+        }
+    }
+
+    pub fn telemetry_snapshot(&self) -> serde_json::Value {
+        let guard = self.telemetry.lock().unwrap();
+        let mut gaps: Vec<&GapEntry> = guard.gaps.values().collect();
+        gaps.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| b.last_seen_unix.cmp(&a.last_seen_unix)));
+        gaps.truncate(50);
+        serde_json::json!({
+            "metrics": guard.metrics,
+            "top_unanswered": gaps,
+        })
+    }
+
+    fn record_outcome(&self, res: &AnswerResult, raw_question: &str) {
+        let mut guard = self.telemetry.lock().unwrap();
+        guard.metrics.total_queries += 1;
+        if res.strategy == "cache" {
+            guard.metrics.cache_hits += 1;
+        }
+        if res.strategy == "model-synthesized" || res.strategy == "model-selected" {
+            guard.metrics.llm_calls += 1;
+        }
+        if res.abstained && res.strategy == "abstain" {
+            guard.metrics.abstentions += 1;
+            let norm: String = raw_question
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(180)
+                .collect();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let key = format!("{}\0{}", res.pack, norm.to_ascii_lowercase());
+            let entry = guard.gaps.entry(key).or_insert_with(|| GapEntry {
+                pack: res.pack.clone(),
+                question: norm.clone(),
+                count: 0,
+                last_seen_unix: now,
+            });
+            entry.count += 1;
+            entry.last_seen_unix = now;
+            if guard.gaps.len() > 250 {
+                if let Some(first_k) = guard.gaps.keys().next().cloned() {
+                    guard.gaps.remove(&first_k);
+                }
+            }
+            if let Some(ref log_path) = guard.gaps_log_path {
+                if let Some(parent) = log_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+                    let line = serde_json::json!({
+                        "ts": now,
+                        "pack": res.pack,
+                        "question": norm
+                    });
+                    let _ = writeln!(f, "{}", line);
+                }
+            }
         }
     }
 
@@ -66,6 +170,17 @@ impl RagEngine {
     }
 
     pub fn answer_with_context(
+        &self,
+        target_model: &str,
+        question: &str,
+        prior_turn: Option<&str>,
+    ) -> Result<AnswerResult, String> {
+        let res = self.answer_inner(target_model, question, prior_turn)?;
+        self.record_outcome(&res, question);
+        Ok(res)
+    }
+
+    fn answer_inner(
         &self,
         target_model: &str,
         question: &str,
@@ -457,6 +572,11 @@ fn handle_connection(stream: &mut TcpStream, engine: &RagEngine) {
         return;
     }
 
+    if method == "GET" && (path == "/ui" || path == "/") {
+        write_html(stream, LORE_INSPECTOR_HTML);
+        return;
+    }
+
     if method == "GET" && path == "/health" {
         let packs = engine.registry.list_summaries();
         let total_files: u32 = packs.iter().map(|p| p.files).sum();
@@ -522,6 +642,11 @@ fn handle_connection(stream: &mut TcpStream, engine: &RagEngine) {
                 "data": packs
             }),
         );
+        return;
+    }
+
+    if method == "GET" && (path == "/v1/gaps" || path == "/gaps") {
+        write_json(stream, 200, &engine.telemetry_snapshot());
         return;
     }
 
@@ -816,6 +941,117 @@ fn handle_connection(stream: &mut TcpStream, engine: &RagEngine) {
     let _ = stream.write_all(b"data: [DONE]\n\n");
     let _ = stream.flush();
 }
+
+fn write_html(stream: &mut TcpStream, html: &str) {
+    let body = html.as_bytes();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+const LORE_INSPECTOR_HTML: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lore Inspector</title>
+<style>
+  :root { --bg:#0a0c10; --panel:#121620; --border:#232938; --text:#f1f5f9; --muted:#94a3b8; --gold:#f59e0b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:ui-sans-serif,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:980px; margin:0 auto; padding:24px 16px; }
+  header { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:20px; }
+  h1 { font-size:20px; margin:0; display:flex; align-items:center; gap:10px; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:#1e2433; color:var(--gold); border:1px solid #333b4f; }
+  .grid { display:grid; grid-template-columns:1fr; gap:16px; }
+  @media(min-width:780px){ .grid { grid-template-columns:1.1fr 0.9fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; }
+  .card h2 { font-size:14px; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); margin:0 0 12px 0; }
+  input, select, button { font:inherit; background:#0d1017; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; }
+  button { background:var(--gold); color:#0a0c10; font-weight:600; cursor:pointer; border:none; }
+  button:hover { filter:brightness(1.08); }
+  .row { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  .row input[type=text] { flex:1; min-width:180px; }
+  pre { background:#080a0e; border:1px solid var(--border); border-radius:6px; padding:12px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.45; max-height:360px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--border); }
+  th { color:var(--muted); font-weight:500; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Lore Inspector <span class="badge" id="statusBadge">loading...</span></h1>
+    <input id="apiKey" type="password" placeholder="Optional API Key (Bearer)">
+  </header>
+  <div class="grid">
+    <div class="card">
+      <h2>Ask Loaded Packs</h2>
+      <div class="row">
+        <select id="modelSelect"><option value="auto">auto</option></select>
+        <input id="question" type="text" placeholder="Ask a project question...">
+        <button onclick="ask()">Ask</button>
+      </div>
+      <pre id="answerBox">Enter a question to test retrieval and grounding.</pre>
+    </div>
+    <div class="card">
+      <h2>Loaded .lore Packs</h2>
+      <table><thead><tr><th>Slug</th><th>Depth</th><th>Security</th><th>Size</th><th>Cards</th></tr></thead><tbody id="packsBody"></tbody></table>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>Query Metrics &amp; Unanswered Gaps</h2>
+    <div id="metricsLine" style="font-size:13px;color:var(--muted);margin-bottom:10px"></div>
+    <table><thead><tr><th>Pack</th><th>Unanswered Question</th><th>Count</th></tr></thead><tbody id="gapsBody"></tbody></table>
+  </div>
+</div>
+<script>
+function headers(){ const k=document.getElementById('apiKey').value.trim(); const h={'Content-Type':'application/json'}; if(k) h['Authorization']='Bearer '+k; return h; }
+async function refresh(){
+  const h=await fetch('/health').then(r=>r.json());
+  document.getElementById('statusBadge').textContent=h.mode+' | '+h.packs_loaded+' pack(s)';
+  const sel=document.getElementById('modelSelect');
+  const prev=sel.value; sel.innerHTML='<option value="auto">auto</option>';
+  const pb=document.getElementById('packsBody'); pb.innerHTML='';
+  for(const p of (h.packs||[])){
+    const o=document.createElement('option'); o.value=p.slug; o.textContent=p.slug; sel.appendChild(o);
+    const sec=(p.encrypted?'ENC ':'')+(p.signed?(p.signature_verified?'SIG-OK':'SIG'):'PLAIN');
+    pb.innerHTML+=`<tr><td><b>${p.slug}</b></td><td>${p.depth}</td><td>${sec}</td><td>${(p.pack_bytes/1024).toFixed(1)} KB</td><td>${p.fact_cards+p.faqs}</td></tr>`;
+  }
+  if(prev) sel.value=prev;
+  try {
+    const g=await fetch('/v1/gaps',{headers:headers()}).then(r=>r.ok?r.json():null);
+    if(g){
+      const m=g.metrics;
+      document.getElementById('metricsLine').textContent=`Queries: ${m.total_queries} | Cache: ${m.cache_hits} | LLM: ${m.llm_calls} | Abstentions: ${m.abstentions}`;
+      const gb=document.getElementById('gapsBody'); gb.innerHTML='';
+      for(const item of (g.top_unanswered||[])){
+        gb.innerHTML+=`<tr><td>${item.pack}</td><td>${item.question}</td><td>${item.count}</td></tr>`;
+      }
+    }
+  } catch(e){}
+}
+async function ask(){
+  const q=document.getElementById('question').value.trim(); if(!q) return;
+  const model=document.getElementById('modelSelect').value;
+  const box=document.getElementById('answerBox'); box.textContent='Searching...';
+  const r=await fetch('/v1/chat/completions',{method:'POST',headers:headers(),body:JSON.stringify({model,messages:[{role:'user',content:q}]})});
+  const d=await r.json();
+  if(!r.ok){ box.textContent='Error '+r.status+': '+(d.error&&d.error.message||'Request failed'); return; }
+  const rag=d.rag||{};
+  box.textContent=`[pack=${rag.pack} | strategy=${rag.strategy} | abstained=${rag.abstained}]\n\n${d.choices[0].message.content}`;
+  refresh();
+}
+document.getElementById('question').addEventListener('keydown',e=>{ if(e.key==='Enter') ask(); });
+refresh();
+</script>
+</body>
+</html>
+"##;
 
 fn write_json(stream: &mut TcpStream, status: u16, data: &serde_json::Value) {
     let body = serde_json::to_vec(data).unwrap_or_else(|_| b"{}".to_vec());

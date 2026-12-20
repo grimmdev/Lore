@@ -1957,7 +1957,7 @@ fn detect_code_symbol(line: &str) -> Option<String> {
 
 fn detect_typed_symbol(line: &str) -> Option<(bool, String)> {
     let tokens: Vec<&str> = line
-        .split(|c: char| c.is_whitespace() || matches!(c, '(' | '<' | ':' | '{' | '='))
+        .split(|c: char| c.is_whitespace() || matches!(c, '(' | '<' | ':' | '{' | '=' | ';'))
         .filter(|t| !t.is_empty())
         .collect();
     if tokens.len() < 2 {

@@ -18,6 +18,11 @@ pub struct LorePolicy {
     pub redact_patterns: Vec<String>,
     pub refuse_topics: Vec<String>,
     pub scrub_internal_hosts: bool,
+    pub github_repo: Option<String>,
+    pub github_issues: Option<String>,
+    pub github_discussions: bool,
+    pub github_releases: bool,
+    pub max_issues: Option<usize>,
 }
 
 impl LorePolicy {
@@ -104,6 +109,23 @@ impl LorePolicy {
                 "escalation" => self.escalation = parse_toml_str(&val),
                 "scrub_internal_hosts" => {
                     self.scrub_internal_hosts = val.eq_ignore_ascii_case("true");
+                }
+                "github_repo" => self.github_repo = parse_toml_str(&val),
+                "github_issues" | "issues" => {
+                    if let Some(s) = parse_toml_str(&val) {
+                        self.github_issues = Some(s.to_ascii_lowercase());
+                    }
+                }
+                "github_discussions" | "discussions" => {
+                    self.github_discussions = val.eq_ignore_ascii_case("true");
+                }
+                "github_releases" | "releases" => {
+                    self.github_releases = val.eq_ignore_ascii_case("true");
+                }
+                "max_issues" => {
+                    if let Ok(n) = val.trim().parse::<usize>() {
+                        self.max_issues = Some(n.clamp(1, 200));
+                    }
                 }
                 "exclude" => {
                     for item in parse_toml_array(&val) {

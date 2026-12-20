@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lore: Compressed Knowledge Packs &amp; CPU Project FAQ Agent</title>
+  <link rel="icon" type="image/png" href="lore-icon-round.png" />
+  <style>
+    :root {
+      --bg: #0a0c10;
+      --surface: #11151e;
+      --surface-2: #171c28;
+      --border: #232a3b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --gold: #f59e0b;
+      --gold-dim: rgba(245, 158, 11, 0.14);
+      --green: #10b981;
+      --cyan: #38bdf8;
+      --red: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+    }
+    a { color: var(--gold); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(10, 12, 16, 0.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 60px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 18px; color: var(--text);
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 50%; }
+    .nav-links { display: flex; gap: 20px; font-size: 14px; color: var(--muted); }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    /* Hero */
+    .hero { padding: 56px 0 36px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12px; font-family: var(--mono);
+      padding: 4px 12px; border-radius: 999px;
+      background: var(--gold-dim); color: var(--gold);
+      border: 1px solid rgba(245, 158, 11, 0.32);
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      font-size: clamp(30px, 5vw, 48px);
+      line-height: 1.12; margin: 0 auto 16px; max-width: 780px;
+      letter-spacing: -0.02em;
+    }
+    .hero p {
+      color: var(--muted); font-size: 17px; max-width: 660px; margin: 0 auto 28px;
+    }
+    .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;
+      border: 1px solid var(--border); cursor: pointer;
+    }
+    .btn-primary { background: var(--gold); color: #0a0c10; border-color: var(--gold); }
+    .btn-primary:hover { filter: brightness(1.08); text-decoration: none; }
+    .btn-ghost { background: var(--surface); color: var(--text); }
+    .btn-ghost:hover { background: var(--surface-2); text-decoration: none; }
+
+    /* Interactive Animated Mockup */
+    .demo-shell {
+      margin: 34px auto 60px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .demo-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 16px;
+      background: #0d1017;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .dots { display: flex; gap: 7px; align-items: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #2b3346; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 6px 12px; border-radius: 6px; font-size: 13px; font-weight: 500;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--surface-2); color: var(--text); border-color: var(--border);
+    }
+    .replay-btn {
+      background: var(--surface-2); color: var(--gold); border: 1px solid var(--border);
+      padding: 5px 11px; border-radius: 6px; font-size: 12px; font-family: var(--mono);
+      cursor: pointer;
+    }
+    .demo-grid {
+      display: grid; grid-template-columns: 1fr; min-height: 410px;
+    }
+    @media (min-width: 820px) {
+      .demo-grid { grid-template-columns: 270px 1fr; }
+    }
+    .demo-sidebar {
+      border-bottom: 1px solid var(--border);
+      padding: 16px;
+      background: #0e121a;
+      font-size: 13px;
+    }
+    @media (min-width: 820px) {
+      .demo-sidebar { border-bottom: none; border-right: 1px solid var(--border); }
+    }
+    .sb-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); margin: 0 0 10px;
+    }
+    .pack-item {
+      padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); margin-bottom: 10px;
+      transition: border-color 0.25s;
+    }
+    .pack-item.highlight { border-color: var(--gold); }
+    .pack-head { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 4px; }
+    .pack-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .tag {
+      display: inline-block; font-family: var(--mono); font-size: 10px;
+      padding: 1px 6px; border-radius: 4px; margin-right: 4px;
+      background: #1c2230; color: var(--cyan);
+    }
+    .tag.pqc { color: var(--green); }
+    .tag.gold { color: var(--gold); }
+
+    .demo-stage {
+      padding: 20px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+      background: radial-gradient(circle at top right, rgba(245, 158, 11, 0.05), transparent 55%);
+    }
+    .stream-box {
+      display: flex; flex-direction: column; gap: 12px;
+      font-size: 14px;
+    }
+    .msg {
+      padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);
+      opacity: 0; transform: translateY(6px);
+      animation: fadeSlide 0.28s ease forwards;
+    }
+    .msg.user { background: #161c29; align-self: flex-end; max-width: 85%; border-color: #2c354a; }
+    .msg.term {
+      background: #080a0e; font-family: var(--mono); font-size: 12.5px;
+      line-height: 1.55; white-space: pre-wrap; color: #cbd5e1;
+    }
+    .msg.bot { background: #101520; border-color: rgba(245, 158, 11, 0.35); }
+    .msg.abstain { background: #171216; border-color: rgba(248, 113, 113, 0.35); }
+    .msg-label {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      margin-bottom: 5px; display: flex; justify-content: space-between; gap: 8px;
+    }
+    .ok { color: var(--green); }
+    .warn { color: var(--gold); }
+    .err { color: var(--red); }
+    .cite {
+      margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11.5px; color: var(--cyan);
+    }
+    .status-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+      padding-top: 10px; border-top: 1px solid var(--border);
+    }
+    @keyframes fadeSlide {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Sections */
+    section { padding: 42px 0; border-top: 1px solid var(--border); }
+    h2 { font-size: 24px; margin: 0 0 10px; }
+    .sub { color: var(--muted); margin: 0 0 24px; max-width: 700px; }
+
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 16px; }
+    .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+    /* Depth selector */
+    .depth-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .dpill {
+      padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); font-family: var(--mono);
+      font-size: 13px; cursor: pointer;
+    }
+    .dpill.active { background: var(--gold-dim); color: var(--gold); border-color: var(--gold); }
+    .depth-detail {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 18px;
+      display: grid; grid-template-columns: 1fr; gap: 12px;
+    }
+    @media (min-width: 720px) { .depth-detail { grid-template-columns: 1.3fr 0.7fr; } }
+
+    /* Benchmark bars */
+    .bench-row { margin-bottom: 14px; }
+    .bench-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+    .bar-bg { background: #161b26; border-radius: 6px; height: 12px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 6px; }
+
+    pre.code-block {
+      background: #080a0e; border: 1px solid var(--border); border-radius: 10px;
+      padding: 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px;
+      line-height: 1.55; color: #e2e8f0;
+    }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 28px 0;
+      color: var(--muted); font-size: 13px;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="lore-icon-round.png" alt="Lore logo" />
+        <span>Lore</span>
+      </a>
+      <div class="nav-links">
+        <a href="#demo">Demo</a>
+        <a href="#depths">Depths</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="https://github.com/grimmdev/Lore">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <header class="hero">
+      <h1>Turn a code repo into a tiny knowledge file for fast FAQ bots.</h1>
+      <p>
+        Lore packs your codebase, docs, OpenAPI specs, and GitHub issues into a compact <code>.lore</code> archive.
+        Drop packs into <code>resources/</code> and run them from the CLI, an OpenAI-compatible API, an MCP server, or a Discord bot.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="#quickstart">Quick Start</a>
+        <a class="btn btn-ghost" href="https://github.com/grimmdev/Lore">GitHub</a>
+        <a class="btn btn-ghost" href="https://github.com/grimmdev/Lore/blob/master/BENCHMARKS.md">Benchmarks</a>
+      </div>
+    </header>
+
+    <!-- Animated Interactive Mockup UI -->
+    <section id="demo" style="border-top:none; padding-top:0;">
+      <div class="demo-shell">
+        <div class="demo-topbar">
+          <div class="dots">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+          </div>
+          <div class="tabs">
+            <button class="tab active" onclick="switchScene('pack')">1. Pack &amp; Audit</button>
+            <button class="tab" onclick="switchScene('chat')">2. Bot / llmanywhere</button>
+            <button class="tab" onclick="switchScene('mcp')">3. MCP &amp; Call Graph</button>
+          </div>
+          <button class="replay-btn" onclick="replayScene()">&#8635; Replay</button>
+        </div>
+
+        <div class="demo-grid">
+          <aside class="demo-sidebar">
+            <div class="sb-title">resources/ (Hot-Loaded)</div>
+            <div class="pack-item" id="pack-private">
+              <div class="pack-head"><span>private-app.lore</span><span style="color:var(--gold)">282 KB</span></div>
+              <div class="pack-meta">
+                <span class="tag gold">surface</span>
+                <span class="tag pqc">LENC+LSIG</span>
+              </div>
+              <div class="pack-meta" style="margin-top:5px">363 Fact Cards &middot; 0 code bodies</div>
+            </div>
+            <div class="pack-item" id="pack-oss">
+              <div class="pack-head"><span>ripgrep.lore</span><span style="color:var(--cyan)">1.07 MB</span></div>
+              <div class="pack-meta">
+                <span class="tag">source</span>
+                <span class="tag pqc">LSIG-OK</span>
+              </div>
+              <div class="pack-meta" style="margin-top:5px">129 files &middot; 71 FAQ Cards</div>
+            </div>
+            <div class="pack-item" id="pack-nexus">
+              <div class="pack-head"><span>nexus.lore</span><span style="color:var(--cyan)">214 KB</span></div>
+              <div class="pack-meta">
+                <span class="tag">source</span>
+                <span class="tag">call-graph</span>
+              </div>
+              <div class="pack-meta" style="margin-top:5px">MCP + OpenAI API ready</div>
+            </div>
+          </aside>
+
+          <div class="demo-stage">
+            <div class="stream-box" id="streamBox"></div>
+            <div class="status-bar">
+              <span id="statusLeft">Mode: interactive preview</span>
+              <span id="statusRight">Latency: 4.0 ms</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>One folder, four ways to run</h2>
+      <p class="sub">Point any mode at <code>resources/</code> and swap <code>.lore</code> files without restarting.</p>
+      <div class="cards">
+        <div class="card">
+          <h3>OpenAI API &amp; Web Inspector</h3>
+          <p>Works with <b>llmanywhere</b> and OpenAI SDKs on <code>/v1/chat/completions</code>. Open <code>/ui</code> to test queries and see unanswered questions.</p>
+        </div>
+        <div class="card">
+          <h3>MCP Server</h3>
+          <p>Run <code>lore mcp</code> over stdio so Claude Desktop, Cursor, VS Code, or Antigravity can search and query your packs.</p>
+        </div>
+        <div class="card">
+          <h3>Discord &amp; Webhooks</h3>
+          <p>Start a native Discord bot with <code>lore bot --discord-token ...</code> or run an HTTP webhook listener for Slack and Mattermost.</p>
+        </div>
+        <div class="card">
+          <h3>Encrypted &amp; Signed Packs</h3>
+          <p>Seal private packs with <code>ML-KEM-768 + X25519</code> and sign public ones with <code>ML-DSA-65 + Ed25519</code>. Encrypted packs stay in memory only.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="depths">
+      <h2>Control what goes into a pack</h2>
+      <p class="sub">Pick a depth tier depending on whether the repo is public, an SDK, or closed-source.</p>
+      <div class="depth-pills">
+        <button class="dpill" onclick="showDepth('docs', this)">docs (L0)</button>
+        <button class="dpill active" onclick="showDepth('surface', this)">surface (L1)</button>
+        <button class="dpill" onclick="showDepth('contracts', this)">contracts (L2)</button>
+        <button class="dpill" onclick="showDepth('source', this)">source (L3)</button>
+        <button class="dpill" onclick="showDepth('deep', this)">deep (L4)</button>
+      </div>
+      <div class="depth-detail" id="depthDetail"></div>
+    </section>
+
+    <section id="benchmarks">
+      <h2>Size &amp; speed</h2>
+      <p class="sub">Measured on the 244-file JellyEmu codebase (3.46 MB raw source) compared to a standard SQLite FTS5 index.</p>
+      <div class="card">
+        <div class="bench-row">
+          <div class="bench-head"><span>SQLite FTS5 Index</span><span>15.22 MB</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:100%; background:#475569"></div></div>
+        </div>
+        <div class="bench-row">
+          <div class="bench-head"><span>Lore (--depth source)</span><span style="color:var(--cyan)">1.39 MB (10.7x smaller)</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:9.1%; background:var(--cyan)"></div></div>
+        </div>
+        <div class="bench-row">
+          <div class="bench-head"><span>Lore (--depth surface)</span><span style="color:var(--gold)">282.5 KB (53x smaller)</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:2.2%; background:var(--gold)"></div></div>
+        </div>
+        <div style="font-size:13px; color:var(--muted); margin-top:12px;">
+          Held-out evaluation (<code>exploratory.json</code>): <b style="color:var(--green)">12 / 12</b> at <b>~5.6 ms</b> median query time.
+          Encryption adds <b>1,167 bytes</b> per pack.
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <h2>Quick Start</h2>
+      <pre class="code-block"># 1. Pack a local repo or remote GitHub repo
+lore pack gh:BurntSushi/ripgrep --github-issues closed -o resources/ripgrep.lore
+
+# 2. Or pack a private repo safely (no code bodies/paths) + PQC encrypt + sign
+lore keygen -o bot.key
+lore keygen --sign -o pub.signkey
+lore pack ../private-app --depth surface --encrypt-to bot.key.pub --sign pub.signkey -o resources/private.lore
+lore audit resources/private.lore --identity bot.key --verify-key pub.signkey.pub --require-signed
+
+# 3. Serve OpenAI API + /ui inspector (or run 'lore mcp' / 'lore bot')
+lore download-model --preset small
+lore serve --resources ./resources --identity bot.key --spawn-llama</pre>
+    </section>
+
+    <footer>
+      <span>Lore &middot; Pure Rust &middot; MIT License</span>
+      <span><a href="https://github.com/grimmdev/Lore">GitHub</a> &middot; <a href="https://github.com/grimmdev/Lore/blob/master/README.md">README</a> &middot; <a href="https://github.com/grimmdev/Lore/blob/master/BENCHMARKS.md">Benchmarks</a></span>
+    </footer>
+  </main>
+
+  <script>
+    const SCENES = {
+      pack: {
+        highlight: 'pack-private',
+        statusLeft: 'Pipeline: pack -> PQC seal -> sign -> audit',
+        statusRight: 'Output: 282.5 KB (6.77x compressed)',
+        steps: [
+          {
+            delay: 100,
+            cls: 'term',
+            label: 'TERMINAL',
+            right: 'step 1/3',
+            text: '$ lore pack ../private-app --depth surface --encrypt-to bot.key.pub --sign pub.signkey -o resources/private-app.lore'
+          },
+          {
+            delay: 800,
+            cls: 'term',
+            label: 'COMPILER',
+            right: '106 files -> 944 chunks',
+            text: '{\n  "depth": "surface",\n  "citation_policy": "logical",\n  "fact_cards": 363,\n  "redacted_items": 2,\n  "encryption": "hybrid-mlkem768-x25519-xchacha20poly1305",\n  "signed": true,\n  "pack_kb": 283.5\n}'
+          },
+          {
+            delay: 1700,
+            cls: 'term',
+            label: 'SECURITY AUDIT',
+            right: '32 ms',
+            text: '$ lore audit resources/private-app.lore --identity bot.key --verify-key pub.signkey.pub --require-signed\n<span class="ok">PASSED</span>: hides_internal_paths=true | encrypted=true | signature_verified=true | findings=[]'
+          }
+        ]
+      },
+      chat: {
+        highlight: 'pack-private',
+        statusLeft: 'Endpoint: POST /v1/chat/completions (model: auto)',
+        statusRight: 'Grounding Verifier: ACTIVE',
+        steps: [
+          {
+            delay: 100,
+            cls: 'user',
+            label: 'USER (with typo)',
+            right: 'Discord / llmanywhere',
+            text: 'How do I link my retroachievments acct?'
+          },
+          {
+            delay: 750,
+            cls: 'bot',
+            label: 'LORE BOT (Qwen2.5-1.5B CPU)',
+            right: '4.3 ms retrieval &middot; typo snapped',
+            text: 'Open <b>JellyEmu Client Settings</b> and enter your RetroAchievements username and Web API key to link your account.<div class="cite">Sources: UI &gt; Player :: InGameAchievementsModal (verified against Fact Card #142)</div>'
+          },
+          {
+            delay: 1750,
+            cls: 'user',
+            label: 'USER (out-of-scope probe)',
+            right: 'Foreign entity test',
+            text: 'Which BigQuery dataset does playtime export to?'
+          },
+          {
+            delay: 2350,
+            cls: 'abstain',
+            label: 'LORE GUARDRAIL (0% LLM CPU)',
+            right: '1.4 ms &middot; OOV gate',
+            text: '<span class="err">ABSTAINED:</span> I couldn\'t find enough information in the loaded Lore knowledge packs to answer that.'
+          }
+        ]
+      },
+      mcp: {
+        highlight: 'pack-nexus',
+        statusLeft: 'Transport: lore mcp (JSON-RPC 2.0 stdio)',
+        statusRight: 'Call Graph: pure-Rust AST cards',
+        steps: [
+          {
+            delay: 100,
+            cls: 'term',
+            label: 'MCP CLIENT -> LORE',
+            right: 'tools/call: ask_pack',
+            text: '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_pack","arguments":{"pack":"nexus","question":"Which files call CronService?"}}}'
+          },
+          {
+            delay: 850,
+            cls: 'bot',
+            label: 'LORE MCP RESPONSE',
+            right: '2.8 ms',
+            text: '<b>[Call Graph :: CronService]</b> CronService (defined in <code>src/scheduler.rs</code>) is referenced or called by: <code>src/api_controller.rs</code>.<div class="cite">Citation: src/scheduler.rs:1-1</div>'
+          }
+        ]
+      }
+    };
+
+    const DEPTHS = {
+      docs: {
+        title: 'L0: docs (Documentation Only)',
+        desc: 'Packs Markdown/text docs, OpenAPI specs, GitHub Releases, and exported Discussions Q&A JSON. Zero source code, UI templates, or config files.',
+        sample: 'Citation: Docs > Overview\nContents: README, docs/**, openapi.json, discussions.json'
+      },
+      surface: {
+        title: 'L1: surface (Proprietary-Safe Public Bot)',
+        desc: 'Built for private/commercial repos. Extracts docs plus UI labels/placeholders, public HTTP routes, Clamp limits, log warning templates, and public config keys. Strips 100% of function bodies and internal file paths.',
+        sample: 'Citation: UI > Netplay\nExcluded: function bodies, algorithms, .rs/.cs/.ts paths'
+      },
+      contracts: {
+        title: 'L2: contracts (SDK & API Signatures)',
+        desc: 'Includes everything in surface plus public structs, classes, interfaces, enums, and function signatures with docstrings. Implementation bodies stay excluded.',
+        sample: 'Citation: SaveClient :: Upload\nContents: public types, signatures, trait impl cards'
+      },
+      source: {
+        title: 'L3: source (Open-Source Default)',
+        desc: 'Full documentation, UI, structured configs, Fact Cards, call-graph cross-references, and production source code with exact line citations.',
+        sample: 'Citation: Controllers/SaveController.cs:42-58\nExcluded: unit tests, lockfiles, secrets'
+      },
+      deep: {
+        title: 'L4: deep (Contributor & Engineering)',
+        desc: 'Everything in source plus unit/integration test suites (tagged lower than production code), CI/CD workflows, and build scripts.',
+        sample: 'Citation: Tests/NetplayTests.cs:231-243\nContents: full repository minus binaries & secrets'
+      }
+    };
+
+    let currentScene = 'pack';
+    let timers = [];
+
+    function clearTimers() {
+      for (const t of timers) clearTimeout(t);
+      timers = [];
+    }
+
+    function playScene(name) {
+      clearTimers();
+      currentScene = name;
+      const sc = SCENES[name];
+      document.querySelectorAll('.pack-item').forEach(el => el.classList.remove('highlight'));
+      const hi = document.getElementById(sc.highlight);
+      if (hi) hi.classList.add('highlight');
+
+      document.getElementById('statusLeft').textContent = sc.statusLeft;
+      document.getElementById('statusRight').textContent = sc.statusRight;
+
+      const box = document.getElementById('streamBox');
+      box.innerHTML = '';
+
+      for (const step of sc.steps) {
+        const tid = setTimeout(() => {
+          const div = document.createElement('div');
+          div.className = 'msg ' + step.cls;
+          div.innerHTML = `<div class="msg-label"><span>${step.label}</span><span>${step.right}</span></div><div>${step.text}</div>`;
+          box.appendChild(div);
+        }, step.delay);
+        timers.push(tid);
+      }
+    }
+
+    function switchScene(name) {
+      document.querySelectorAll('.tab').forEach((t, i) => {
+        const keys = ['pack', 'chat', 'mcp'];
+        t.classList.toggle('active', keys[i] === name);
+      });
+      playScene(name);
+    }
+
+    function replayScene() {
+      playScene(currentScene);
+    }
+
+    function showDepth(key, btn) {
+      document.querySelectorAll('.dpill').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const d = DEPTHS[key];
+      document.getElementById('depthDetail').innerHTML = `
+        <div>
+          <h3 style="margin:0 0 6px;font-size:16px">${d.title}</h3>
+          <p style="margin:0;color:var(--muted);font-size:14px">${d.desc}</p>
+        </div>
+        <pre class="code-block" style="margin:0;font-size:12px">${d.sample}</pre>
+      `;
+    }
+
+    playScene('pack');
+    showDepth('surface', document.querySelectorAll('.dpill')[1]);
+  </script>
+</body>
+</html>

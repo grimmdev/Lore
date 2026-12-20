@@ -24,6 +24,8 @@ pub struct LoadedPackSummary {
     pub depth: String,
     pub citation_policy: String,
     pub encrypted: bool,
+    pub signed: bool,
+    pub signature_verified: Option<bool>,
     pub file_name: String,
     pub pack_bytes: u64,
     pub files: u32,
@@ -246,6 +248,8 @@ impl PackRegistry {
                     depth: m.depth.as_str().to_string(),
                     citation_policy: m.citation_policy.as_str().to_string(),
                     encrypted: p.encrypted,
+                    signed: p.signed,
+                    signature_verified: p.signature_verified,
                     file_name: p
                         .path
                         .file_name()

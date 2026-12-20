@@ -4,6 +4,8 @@
 
 # Lore
 
+Interactive docs and animated preview: [docs/index.html](docs/index.html)
+
 Lore turns a code repository and its docs into a small, portable `.lore` file so a lightweight CPU model can answer project questions accurately.
 
 Instead of spinning up a vector database or exposing raw source files to a bot, you compile a project once into a compressed `.lore` pack, drop it into `resources/`, and run `lore serve`. You get a CLI and an OpenAI-compatible HTTP API (`/v1/chat/completions`) that works with **llmanywhere**, Discord bots, or any OpenAI client.
@@ -43,9 +45,19 @@ lore pack ../private-app --depth surface -o resources/private-app.lore
 lore audit resources/private-app.lore
 ```
 
-You can also pass extra docs, OpenAPI specs, or GitHub Discussions Q&A exports:
+You can also pack a remote Git URL or documentation site directly (no `git` install needed for GitHub HTTPS URLs) and pull in GitHub Issues, Releases, or Discussions:
 
 ```sh
+# Pack directly from GitHub (also works with https://github.com/owner/repo or any git URL)
+lore pack gh:BurntSushi/ripgrep -o resources/ripgrep.lore
+
+# Include closed GitHub Issues, Releases notes, and answered Discussions (with GITHUB_TOKEN)
+lore pack https://github.com/owner/repo --github-issues closed --github-releases --github-discussions
+
+# Pack a static/HTML documentation website (via sitemap.xml or same-origin crawl)
+lore pack https://docs.example.com --max-pages 40 -o resources/docs.lore
+
+# Or pass local extra docs, OpenAPI specs, or exported JSON
 lore pack ../my-project --docs ./openapi.json --docs ./discussions.json
 ```
 
@@ -117,9 +129,29 @@ lore serve --resources ./resources --identity bot.key
 
 You can also encrypt with a passphrase (`--encrypt-passphrase`) and unlock with `--passphrase` or `LORE_PASSPHRASE`. Encrypted and unencrypted `.lore` files can sit in `resources/` together.
 
+### Ways to run Lore
+
+You can run the same `resources/` folder in whichever mode fits your workflow:
+
+- **CLI**: `lore search "..."` or `lore ask "..."`
+- **OpenAI HTTP API + Web Inspector (`/ui`)**: `lore serve --resources ./resources` (includes `/v1/chat/completions`, `/v1/models`, `/v1/gaps`, and `/ui`)
+- **MCP Server (Claude Desktop, Cursor, Antigravity, VS Code)**: `lore mcp --resources ./resources`
+- **Bot Mode**:
+  - Discord Gateway bot: `lore bot --discord-token $DISCORD_BOT_TOKEN --resources ./resources`
+  - Slack / Mattermost / generic HTTP webhook bot: `lore bot --bind 127.0.0.1 --port 8090`
+- **Auto-Sync**: `lore serve --sync gh:owner/repo --sync-interval 3600` to refresh a remote repo pack on a schedule.
+
+### Signing public packs (`ML-DSA-65 + Ed25519`)
+
+```sh
+lore keygen --sign -o publisher.signkey
+lore sign resources/my-project.lore --key publisher.signkey
+lore serve --resources ./resources --verify-key publisher.signkey.pub --require-signed
+```
+
 ---
 
-## Tests and benchmarks
+## Benchmarks and tests
 
 See [BENCHMARKS.md](BENCHMARKS.md) for measured pack sizes, compression ratios, encryption overhead, and retrieval speeds across `ripgrep`, `flask`, `JellyEmu`, and `Lore`, plus scripts in [benchmarks/](benchmarks/) to test your own repo.
 

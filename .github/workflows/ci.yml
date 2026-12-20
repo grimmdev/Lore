@@ -31,10 +31,12 @@ jobs:
           path: sample-corpus
           persist-credentials: false
 
-      - name: Verify proprietary surface depth & security audit
+      - name: Verify proprietary surface depth, PQC signing & security audit
         run: |
           ./target/release/lore pack sample-corpus --name jellyemu --title JellyEmu --depth surface -o /tmp/jellyemu-surface.lore
-          ./target/release/lore audit /tmp/jellyemu-surface.lore
+          ./target/release/lore keygen --sign -o /tmp/ci.signkey
+          ./target/release/lore sign /tmp/jellyemu-surface.lore --key /tmp/ci.signkey
+          ./target/release/lore audit /tmp/jellyemu-surface.lore --verify-key /tmp/ci.signkey.pub --require-signed
 
       - name: Compile open-source .lore pack, audit & evaluate
         run: |
@@ -43,6 +45,10 @@ jobs:
           ./target/release/lore inspect resources/jellyemu.lore
           ./target/release/lore eval --cases eval/cases.json --pack jellyemu --min-score 0.9
           ./target/release/lore eval --cases eval/exploratory.json --pack jellyemu --min-score 0.9
+
+      - name: Verify MCP stdio JSON-RPC server
+        run: |
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | ./target/release/lore mcp --resources resources | grep -q '"ask_pack"'
 
       - name: Validate Compose & distroless container runtime
         env:
@@ -61,6 +67,8 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18080/health
+          curl -fsS http://127.0.0.1:18080/ui | grep -q 'Lore Inspector'
+          curl -fsS http://127.0.0.1:18080/v1/gaps | grep -q 'total_queries'
           ./target/release/lore eval --url http://127.0.0.1:18080 --cases eval/cases.json --pack jellyemu --min-score 0.9
 
   binaries:

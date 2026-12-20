@@ -4,12 +4,23 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use lore::audit::audit_pack_with_credentials;
-use lore::crypto::{load_public_key, save_keypair, DecryptCredentials, EncryptTarget};
+use lore::bot::{run_discord_bot, run_webhook_bot};
+use lore::crypto::{
+    load_public_key, load_signing_secret, save_keypair, save_signing_keypair, sign_lore_file,
+    DecryptCredentials, EncryptTarget,
+};
 use lore::eval::{load_eval_cases, query_remote_api, run_evaluation};
 use lore::format::{CitationPolicy, DepthTier, PACK_EXTENSION};
 use lore::llm::{download_cpu_model, CpuLlmClient, ManagedLlamaProcess, RagMode};
+use lore::mcp::run_mcp_stdio;
 use lore::pack::{compile_pack, slugify, PackBuildOptions};
+use lore::policy::LorePolicy;
 use lore::registry::PackRegistry;
+use lore::remote::{
+    fetch_github_discussions_faq, fetch_github_issues_faq, fetch_github_releases_md,
+    fetch_remote_repo, fetch_web_docs_site, is_remote_git_source, parse_owner_repo_pair,
+    TempDirGuard,
+};
 use lore::search::LorePack;
 use lore::server::{run_http_server, RagEngine};
 
@@ -44,14 +55,17 @@ USAGE:
   lore <COMMAND> [OPTIONS]
 
 COMMANDS:
-  pack <SOURCE_DIR>          Compile a repository & docs into a depth-controlled .lore archive
-  keygen                     Generate a hybrid ML-KEM-768 + X25519 post-quantum keypair
+  pack <SOURCE_OR_URL>       Compile a local repo, Git URL, or doc website into a .lore pack
+  keygen                     Generate hybrid PQC encryption (--encrypt) or signing (--sign) keys
+  sign <PACK.lore>           Sign a .lore pack with hybrid ML-DSA-65 + Ed25519
   audit <PACK.lore>          Verify zero leaked secrets, paths, or forbidden code in a .lore pack
   inspect <PACK.lore>        Inspect depth, policy, Fact Cards, glossary, and compression stats
   list                       List all .lore packs dynamically available in resources/
   search <QUESTION>          Retrieve structured Fact Cards & excerpts from loaded .lore packs
   ask <QUESTION>             Ask the FAQ Agent via CLI (extractive or steered CPU LLM)
-  serve                      Run the OpenAI-compatible HTTP API watching resources/ dynamically
+  serve                      Run the OpenAI API + /ui Inspector watching resources/ dynamically
+  mcp                        Run as an MCP (Model Context Protocol) JSON-RPC stdio server
+  bot                        Run as a Discord Gateway bot or Slack/Mattermost webhook bot
   download-model             Download & SHA-256 verify CPU GGUF preset ('small' 1.5B or 'tiny' 0.5B)
   eval                       Run citation, term, and abstention benchmarks against packs or HTTP API
   healthcheck                Probe local /health endpoint (for distroless container healthchecks)
@@ -79,14 +93,29 @@ DEPTH & PRIVACY OPTIONS (for 'lore pack'):
   --repo-url <URL>           Optional GitHub/GitLab URL for exact line citations
   --ref <40-CHAR-SHA>        Matching Git commit SHA for permalink citations
   --facts <FACTS.json>       Optional compile-time verified FAQ anchor rules
+  --github-repo <OWNER/REPO> Target GitHub repo for Issues/Discussions (auto-inferred for GitHub URLs)
+  --github-issues [STATE]    Include GitHub Issues as FAQ cards: closed | open | all | none
+  --github-discussions       Include answered GitHub Discussions (requires GITHUB_TOKEN / GH_TOKEN)
+  --github-releases          Include GitHub Releases changelog notes as structured docs
+  --github-token <TOKEN>     GitHub token for private repos / Discussions (env: GITHUB_TOKEN / GH_TOKEN)
+  --max-issues <N>           Max GitHub Issues/Discussions to fetch (default: 60)
+  --max-pages <N>            Max web documentation pages to crawl for HTTP doc sites (default: 40)
   --encrypt-to <KEY.pub>     Seal .lore with hybrid ML-KEM-768 + X25519 + XChaCha20-Poly1305
   --encrypt-passphrase <PW>  Seal .lore with Argon2id + XChaCha20-Poly1305 (env: LORE_PASSPHRASE)
+  --sign <SIGN.key>          Sign output .lore with hybrid ML-DSA-65 + Ed25519
 
-RUNTIME / SERVE OPTIONS:
+RUNTIME / SERVE / MCP / BOT OPTIONS:
   --resources <DIR>          Dynamic packs folder (env: LORE_RESOURCES, default: ./resources)
   --source <DIR>             Optional source repo to auto-pack on startup (env: LORE_SOURCE)
   --identity <KEY_FILE>      Hybrid PQC secret identity for encrypted packs (env: LORE_IDENTITY)
   --passphrase <PW>          Passphrase for encrypted packs (env: LORE_PASSPHRASE)
+  --verify-key <SIGN.pub>    Verify ML-DSA-65 + Ed25519 pack signatures on load (env: LORE_VERIFY_KEY)
+  --require-signed           Reject unsigned .lore packs (env: LORE_REQUIRE_SIGNED=1)
+  --gaps-log <FILE.jsonl>    Log anonymized unanswered queries (env: LORE_GAPS_LOG)
+  --sync <SOURCE_OR_URL>     Auto-sync & repack remote source on interval in 'serve' mode
+  --sync-interval <SECS>     Auto-sync interval in seconds (default: 3600)
+  --discord-token <TOKEN>    Discord Bot Token for 'lore bot' (env: DISCORD_BOT_TOKEN)
+  --prefix <STR>             Command prefix for Discord bot (default: !)
   --pack, --model <SLUG>     Target pack slug or 'auto' router (env: LORE_MODEL, default: auto)
   --mode <MODE>              auto | extractive | select | synthesize (env: LORE_MODE, default: auto)
   --bind <ADDR>              HTTP bind address (env: LORE_BIND, default: 127.0.0.1)
@@ -119,12 +148,15 @@ fn dispatch(cmd: &str, rest: &[String]) -> Result<ExitCode, String> {
     match cmd {
         "pack" | "build" | "compile" => cmd_pack(rest),
         "keygen" => cmd_keygen(rest),
+        "sign" => cmd_sign(rest),
         "audit" | "verify" => cmd_audit(rest),
         "inspect" | "info" => cmd_inspect(rest),
         "list" | "packs" => cmd_list(rest),
         "search" | "retrieve" => cmd_search(rest),
         "ask" | "query" => cmd_ask(rest),
         "serve" => cmd_serve(rest),
+        "mcp" => cmd_mcp(rest),
+        "bot" => cmd_bot(rest),
         "download-model" => cmd_download_model(rest),
         "eval" => cmd_eval(rest),
         "healthcheck" => cmd_healthcheck(rest),
@@ -136,8 +168,8 @@ fn dispatch(cmd: &str, rest: &[String]) -> Result<ExitCode, String> {
 }
 
 fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
-    let mut source_dir: Option<PathBuf> =
-        env_opt(&["LORE_SOURCE", "ZIK_SOURCE", "RAG_SOURCE"]).map(PathBuf::from);
+    let mut source_raw: Option<String> =
+        env_opt(&["LORE_SOURCE", "ZIK_SOURCE", "RAG_SOURCE"]);
     let mut extra_docs: Vec<PathBuf> = Vec::new();
     let mut output_path: Option<PathBuf> = None;
     let mut policy_path: Option<PathBuf> = None;
@@ -163,8 +195,16 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
     let mut want_distill = false;
     let mut distill_only = false;
     let mut distill_max = 40usize;
+    let mut gh_repo_override: Option<String> = env_opt(&["LORE_GITHUB_REPO"]);
+    let mut gh_issues_override: Option<String> = env_opt(&["LORE_GITHUB_ISSUES"]);
+    let mut gh_discussions_override: Option<bool> = None;
+    let mut gh_releases_override: Option<bool> = None;
+    let mut gh_token: Option<String> = env_opt(&["LORE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"]);
+    let mut max_issues_override: Option<usize> = None;
+    let mut max_pages: usize = 40;
     let mut encrypt_to_pub: Option<PathBuf> = env_opt(&["LORE_ENCRYPT_TO"]).map(PathBuf::from);
     let mut encrypt_pass: Option<String> = env_opt(&["LORE_PASSPHRASE"]);
+    let mut sign_key_path: Option<PathBuf> = env_opt(&["LORE_SIGN_KEY"]).map(PathBuf::from);
     let resources_dir = PathBuf::from(env_or(
         &["LORE_RESOURCES", "ZIK_RESOURCES", "RAG_RESOURCES"],
         "resources",
@@ -252,6 +292,44 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
                 i += 1;
                 facts_path = Some(PathBuf::from(req_val(args, i, "--facts")?));
             }
+            "--github-repo" => {
+                i += 1;
+                gh_repo_override = Some(req_val(args, i, "--github-repo")?.to_string());
+            }
+            "--github-issues" => {
+                let next_is_state = args
+                    .get(i + 1)
+                    .map(|s| matches!(s.to_ascii_lowercase().as_str(), "closed" | "open" | "all" | "none" | "off"))
+                    .unwrap_or(false);
+                if next_is_state {
+                    i += 1;
+                    gh_issues_override = Some(args[i].to_ascii_lowercase());
+                } else {
+                    gh_issues_override = Some("closed".to_string());
+                }
+            }
+            "--github-discussions" => gh_discussions_override = Some(true),
+            "--github-releases" => gh_releases_override = Some(true),
+            "--github-token" => {
+                i += 1;
+                gh_token = Some(req_val(args, i, "--github-token")?.to_string());
+            }
+            "--max-issues" => {
+                i += 1;
+                max_issues_override = Some(
+                    req_val(args, i, "--max-issues")?
+                        .parse::<usize>()
+                        .map_err(|_| "--max-issues must be an integer".to_string())?
+                        .clamp(1, 200),
+                );
+            }
+            "--max-pages" => {
+                i += 1;
+                max_pages = req_val(args, i, "--max-pages")?
+                    .parse::<usize>()
+                    .map_err(|_| "--max-pages must be an integer".to_string())?
+                    .clamp(1, 200);
+            }
             "--encrypt-to" => {
                 i += 1;
                 encrypt_to_pub = Some(PathBuf::from(req_val(args, i, "--encrypt-to")?));
@@ -260,25 +338,89 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
                 i += 1;
                 encrypt_pass = Some(req_val(args, i, "--encrypt-passphrase")?.to_string());
             }
+            "--sign" => {
+                i += 1;
+                sign_key_path = Some(PathBuf::from(req_val(args, i, "--sign")?));
+            }
             val if !val.starts_with('-') => {
-                source_dir = Some(PathBuf::from(val));
+                source_raw = Some(val.to_string());
             }
             flag => return Err(format!("Unknown option '{}' for 'lore pack'", flag)),
         }
         i += 1;
     }
 
-    let src = source_dir.ok_or_else(|| {
-        "Usage: lore pack <SOURCE_DIR> [--depth surface|source|...] [-o resources/<name>.lore]"
+    let src_input = source_raw.ok_or_else(|| {
+        "Usage: lore pack <SOURCE_OR_URL> [--depth surface|source|...] [-o resources/<name>.lore]"
             .to_string()
     })?;
-    let canon = std::fs::canonicalize(&src)
-        .map_err(|e| format!("Cannot resolve source '{}': {}", src.display(), e))?;
+
+    let is_web_doc_url = (src_input.starts_with("https://") || src_input.starts_with("http://"))
+        && !src_input.ends_with(".git")
+        && !src_input.contains("github.com/")
+        && !src_input.contains("gitlab.com/")
+        && !src_input.contains("codeberg.org/");
+
+    let web_fetched = if is_web_doc_url {
+        Some(fetch_web_docs_site(&src_input, max_pages)?)
+    } else {
+        None
+    };
+
+    let remote_fetched = if web_fetched.is_none() && is_remote_git_source(&src_input) {
+        Some(fetch_remote_repo(
+            &src_input,
+            source_ref.as_deref(),
+            gh_token.as_deref(),
+        )?)
+    } else {
+        None
+    };
+
+    let canon = if let Some((_, ref docs_dir, ref host_slug)) = web_fetched {
+        if slug.is_none() {
+            slug = Some(host_slug.clone());
+        }
+        if title.is_none() {
+            title = Some(src_input.clone());
+        }
+        if depth.is_none() {
+            depth = Some(DepthTier::Docs);
+        }
+        std::fs::canonicalize(docs_dir).map_err(|e| e.to_string())?
+    } else {
+        match remote_fetched {
+            Some(ref rf) => {
+                if repo_url.is_none() {
+                    repo_url = rf.repo_url.clone();
+                }
+                if title.is_none() {
+                    title = Some(rf.inferred_slug.clone());
+                }
+                if source_ref.is_none() || source_ref.as_deref().map(|s| s.len() != 40).unwrap_or(false) {
+                    source_ref = rf.resolved_sha.clone();
+                }
+                std::fs::canonicalize(&rf.local_dir)
+                    .map_err(|e| format!("Failed resolving fetched repo: {}", e))?
+            }
+            None => std::fs::canonicalize(&src_input)
+                .map_err(|e| format!("Cannot resolve source '{}': {}", src_input, e))?,
+        }
+    };
+
+    let policy = LorePolicy::load_from_repo(&canon, policy_path.as_deref())?;
     let inferred_slug = slug
         .as_deref()
+        .or(policy.slug.as_deref())
         .map(slugify)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
+            if let Some(ref rf) = remote_fetched {
+                let s = slugify(&rf.inferred_slug);
+                if !s.is_empty() {
+                    return s;
+                }
+            }
             let folder = canon
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -290,6 +432,79 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
                 s
             }
         });
+
+    // Optional configurable GitHub Issues, Discussions & Releases FAQ ingestion
+    let gh_issues_state = gh_issues_override
+        .or(policy.github_issues)
+        .unwrap_or_else(|| "none".to_string());
+    let want_gh_discussions = gh_discussions_override.unwrap_or(policy.github_discussions);
+    let want_gh_releases = gh_releases_override.unwrap_or(policy.github_releases);
+    let max_issues = max_issues_override.or(policy.max_issues).unwrap_or(60);
+
+    let gh_target = gh_repo_override
+        .as_deref()
+        .and_then(parse_owner_repo_pair)
+        .or_else(|| policy.github_repo.as_deref().and_then(parse_owner_repo_pair))
+        .or_else(|| remote_fetched.as_ref().and_then(|rf| rf.github_slug.clone()))
+        .or_else(|| repo_url.as_deref().and_then(parse_owner_repo_pair));
+
+    let _gh_temp_guard = if (gh_issues_state != "none" && gh_issues_state != "off")
+        || want_gh_discussions
+        || want_gh_releases
+    {
+        let Some((owner, repo)) = gh_target else {
+            return Err(
+                "GitHub Issues/Discussions/Releases requested, but no GitHub repository was specified (pass --github-repo owner/repo or pack a GitHub URL)"
+                    .to_string(),
+            );
+        };
+        let guard = TempDirGuard::create("lore_gh_faq")?;
+        if gh_issues_state != "none" && gh_issues_state != "off" {
+            let issues = fetch_github_issues_faq(
+                &owner,
+                &repo,
+                &gh_issues_state,
+                max_issues,
+                gh_token.as_deref(),
+            )?;
+            if !issues.is_empty() {
+                let fpath = guard.path.join("github-issues.json");
+                std::fs::write(&fpath, serde_json::to_vec(&issues).unwrap())
+                    .map_err(|e| e.to_string())?;
+                extra_docs.push(fpath);
+            }
+        }
+        if want_gh_discussions {
+            match gh_token.as_deref().filter(|t| !t.trim().is_empty()) {
+                Some(tok) => {
+                    let discs = fetch_github_discussions_faq(&owner, &repo, max_issues, tok)?;
+                    if !discs.is_empty() {
+                        let dpath = guard.path.join("github-discussions.json");
+                        std::fs::write(&dpath, serde_json::to_vec(&discs).unwrap())
+                            .map_err(|e| e.to_string())?;
+                        extra_docs.push(dpath);
+                    }
+                }
+                None => {
+                    eprintln!("warning: --github-discussions skipped (requires GITHUB_TOKEN or --github-token)");
+                }
+            }
+        }
+        if want_gh_releases {
+            let rel_md = fetch_github_releases_md(&owner, &repo, 15, gh_token.as_deref())?;
+            if !rel_md.is_empty() {
+                let rpath = guard.path.join("RELEASES.md");
+                std::fs::write(&rpath, rel_md).map_err(|e| e.to_string())?;
+                extra_docs.push(rpath);
+            }
+        }
+        Some(guard)
+    } else {
+        None
+    };
+
+    // Only pass a valid 40-char SHA as source_ref to compile_pack
+    let final_source_ref = source_ref.filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()));
 
     let out = output_path
         .unwrap_or_else(|| resources_dir.join(format!("{}.{}", inferred_slug, PACK_EXTENSION)));
@@ -321,7 +536,7 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
         extra_redacts,
         extra_refuse_topics,
         repo_url,
-        source_ref,
+        source_ref: final_source_ref,
         facts_path,
         distill_llm,
         distill_only,
@@ -330,6 +545,11 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
     };
 
     let manifest = compile_pack(&opts)?;
+    let mut signed_key_id: Option<String> = None;
+    if let Some(ref sk_path) = sign_key_path {
+        let sk = load_signing_secret(sk_path)?;
+        signed_key_id = Some(sign_lore_file(&out, &sk)?);
+    }
     let pack_bytes = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     let ratio = if pack_bytes > 0 {
         (manifest.stats.raw_source_bytes as f64) / (pack_bytes as f64)
@@ -349,6 +569,8 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
         "depth": manifest.depth.as_str(),
         "citation_policy": manifest.citation_policy.as_str(),
         "encryption": encryption_label,
+        "signed": signed_key_id.is_some(),
+        "signer_key_id": signed_key_id,
         "output": out.to_string_lossy(),
         "pack_bytes": pack_bytes,
         "pack_kb": (pack_bytes as f64 / 1024.0 * 10.0).round() / 10.0,
@@ -371,15 +593,17 @@ fn cmd_pack(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn cmd_keygen(args: &[String]) -> Result<ExitCode, String> {
-    let mut identity_path = PathBuf::from("lore.key");
+    let mut identity_path: Option<PathBuf> = None;
     let mut pub_path: Option<PathBuf> = None;
+    let mut signing_mode = false;
 
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
+            "--sign" => signing_mode = true,
             "-o" | "--output" | "--identity" => {
                 i += 1;
-                identity_path = PathBuf::from(req_val(args, i, "--output")?);
+                identity_path = Some(PathBuf::from(req_val(args, i, "--output")?));
             }
             "--pub" => {
                 i += 1;
@@ -390,16 +614,60 @@ fn cmd_keygen(args: &[String]) -> Result<ExitCode, String> {
         i += 1;
     }
 
-    let pub_out = pub_path.unwrap_or_else(|| PathBuf::from(format!("{}.pub", identity_path.display())));
-    let (_id, pk) = save_keypair(&identity_path, &pub_out)?;
-    let report = serde_json::json!({
-        "algorithm": pk.algorithm,
-        "cipher": "XChaCha20-Poly1305 (256-bit) + HKDF-SHA256",
-        "secret_identity": identity_path.to_string_lossy(),
-        "public_recipient": pub_out.to_string_lossy(),
-        "x25519_pk_hex": pk.x25519_pk_hex,
+    if signing_mode {
+        let sec_out = identity_path.unwrap_or_else(|| PathBuf::from("lore.signkey"));
+        let pub_out = pub_path.unwrap_or_else(|| PathBuf::from(format!("{}.pub", sec_out.display())));
+        let (_sec, pk) = save_signing_keypair(&sec_out, &pub_out)?;
+        let report = serde_json::json!({
+            "algorithm": pk.algorithm,
+            "key_id": pk.key_id_hex,
+            "secret_signing_key": sec_out.to_string_lossy(),
+            "public_verify_key": pub_out.to_string_lossy(),
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    } else {
+        let id_out = identity_path.unwrap_or_else(|| PathBuf::from("lore.key"));
+        let pub_out = pub_path.unwrap_or_else(|| PathBuf::from(format!("{}.pub", id_out.display())));
+        let (_id, pk) = save_keypair(&id_out, &pub_out)?;
+        let report = serde_json::json!({
+            "algorithm": pk.algorithm,
+            "cipher": "XChaCha20-Poly1305 (256-bit) + HKDF-SHA256",
+            "secret_identity": id_out.to_string_lossy(),
+            "public_recipient": pub_out.to_string_lossy(),
+            "x25519_pk_hex": pk.x25519_pk_hex,
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_sign(args: &[String]) -> Result<ExitCode, String> {
+    let mut pack_path: Option<PathBuf> = None;
+    let mut key_path: Option<PathBuf> = env_opt(&["LORE_SIGN_KEY"]).map(PathBuf::from);
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--key" | "-k" => {
+                i += 1;
+                key_path = Some(PathBuf::from(req_val(args, i, "--key")?));
+            }
+            p if !p.starts_with('-') => pack_path = Some(PathBuf::from(p)),
+            other => return Err(format!("Unknown option '{}' for 'lore sign'", other)),
+        }
+        i += 1;
+    }
+    let pack = pack_path.ok_or_else(|| "Usage: lore sign <PACK.lore> --key <SIGN.key>".to_string())?;
+    let key = key_path.ok_or_else(|| "Missing signing key (--key <SIGN.key>)".to_string())?;
+    let sk = load_signing_secret(&key)?;
+    let key_id = sign_lore_file(&pack, &sk)?;
+    let out = serde_json::json!({
+        "pack": pack.to_string_lossy(),
+        "algorithm": sk.algorithm,
+        "signer_key_id": key_id,
+        "signed": true,
     });
-    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    println!("{}", serde_json::to_string_pretty(&out).unwrap());
     Ok(ExitCode::SUCCESS)
 }
 
@@ -408,6 +676,8 @@ fn cmd_audit(args: &[String]) -> Result<ExitCode, String> {
     let mut dump_readable = false;
     let mut identity_path = env_opt(&["LORE_IDENTITY"]).map(PathBuf::from);
     let mut passphrase = env_opt(&["LORE_PASSPHRASE"]);
+    let mut verify_key_path = env_opt(&["LORE_VERIFY_KEY"]).map(PathBuf::from);
+    let mut require_signed = env_or(&["LORE_REQUIRE_SIGNED"], "0") == "1";
 
     let mut i = 0usize;
     while i < args.len() {
@@ -421,6 +691,11 @@ fn cmd_audit(args: &[String]) -> Result<ExitCode, String> {
                 i += 1;
                 passphrase = Some(req_val(args, i, "--passphrase")?.to_string());
             }
+            "--verify-key" => {
+                i += 1;
+                verify_key_path = Some(PathBuf::from(req_val(args, i, "--verify-key")?));
+            }
+            "--require-signed" => require_signed = true,
             p if !p.starts_with('-') => pack_path = Some(PathBuf::from(p)),
             other => return Err(format!("Unknown option '{}' for 'lore audit'", other)),
         }
@@ -428,8 +703,13 @@ fn cmd_audit(args: &[String]) -> Result<ExitCode, String> {
     }
 
     let path = pack_path
-        .ok_or_else(|| "Usage: lore audit <PACK.lore> [--identity <key>] [--dump-readable]".to_string())?;
-    let creds = DecryptCredentials::from_sources(identity_path.as_deref(), passphrase)?;
+        .ok_or_else(|| "Usage: lore audit <PACK.lore> [--identity <key>] [--verify-key <pub>] [--dump-readable]".to_string())?;
+    let creds = DecryptCredentials::from_all_sources(
+        identity_path.as_deref(),
+        passphrase,
+        verify_key_path.as_deref(),
+        require_signed,
+    )?;
     let report = audit_pack_with_credentials(&path, dump_readable, &creds)?;
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
     if report.passed {
@@ -472,6 +752,8 @@ fn cmd_inspect(args: &[String]) -> Result<ExitCode, String> {
     let info = serde_json::json!({
         "format": format!("LORE v{}", pack.header.version),
         "encrypted": pack.encrypted,
+        "signed": pack.signed,
+        "signature_verified": pack.signature_verified,
         "slug": m.slug,
         "title": m.title,
         "depth": m.depth.as_str(),
@@ -709,6 +991,14 @@ fn cmd_serve(args: &[String]) -> Result<ExitCode, String> {
         .unwrap_or(2);
     let mut identity_path = env_opt(&["LORE_IDENTITY"]).map(PathBuf::from);
     let mut passphrase = env_opt(&["LORE_PASSPHRASE"]);
+    let mut verify_key_path = env_opt(&["LORE_VERIFY_KEY"]).map(PathBuf::from);
+    let mut require_signed = env_or(&["LORE_REQUIRE_SIGNED"], "0") == "1";
+    let mut gaps_log = env_opt(&["LORE_GAPS_LOG"]).map(PathBuf::from);
+    let mut sync_source: Option<String> = env_opt(&["LORE_SYNC_SOURCE"]);
+    let mut sync_interval_secs: u64 = env_or(&["LORE_SYNC_INTERVAL"], "3600")
+        .parse()
+        .unwrap_or(3600)
+        .max(30);
 
     let mut i = 0usize;
     while i < args.len() {
@@ -743,6 +1033,25 @@ fn cmd_serve(args: &[String]) -> Result<ExitCode, String> {
                 i += 1;
                 passphrase = Some(req_val(args, i, "--passphrase")?.to_string());
             }
+            "--verify-key" => {
+                i += 1;
+                verify_key_path = Some(PathBuf::from(req_val(args, i, "--verify-key")?));
+            }
+            "--require-signed" => require_signed = true,
+            "--gaps-log" => {
+                i += 1;
+                gaps_log = Some(PathBuf::from(req_val(args, i, "--gaps-log")?));
+            }
+            "--sync" => {
+                i += 1;
+                sync_source = Some(req_val(args, i, "--sync")?.to_string());
+            }
+            "--sync-interval" => {
+                i += 1;
+                sync_interval_secs = req_val(args, i, "--sync-interval")?
+                    .parse()
+                    .map_err(|_| "Invalid --sync-interval".to_string())?;
+            }
             "--spawn-llama" => spawn_llama = true,
             "--llama-bin" => {
                 i += 1;
@@ -759,13 +1068,40 @@ fn cmd_serve(args: &[String]) -> Result<ExitCode, String> {
     }
 
     let mode = RagMode::parse(&mode_str)?;
-    let creds = DecryptCredentials::from_sources(identity_path.as_deref(), passphrase)?;
+    let creds = DecryptCredentials::from_all_sources(
+        identity_path.as_deref(),
+        passphrase,
+        verify_key_path.as_deref(),
+        require_signed,
+    )?;
     let reg = Arc::new(prepare_registry(
         &resources,
         source_opt.as_deref(),
         default_alias.as_deref(),
         creds,
     )?);
+
+    // Optional background remote auto-sync thread
+    if let Some(sync_src) = sync_source {
+        let sync_res_dir = resources.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(sync_interval_secs));
+            let args = vec![sync_src.clone()];
+            eprintln!("Auto-sync: refreshing '{}'...", sync_src);
+            if let Ok(rf) = fetch_remote_repo(&sync_src, None, env_opt(&["GITHUB_TOKEN", "GH_TOKEN"]).as_deref()) {
+                let out_file = sync_res_dir.join(format!("{}.{}", slugify(&rf.inferred_slug), PACK_EXTENSION));
+                let mut opts = PackBuildOptions::minimal(rf.local_dir.clone(), out_file);
+                opts.slug = Some(slugify(&rf.inferred_slug));
+                opts.title = Some(rf.inferred_slug.clone());
+                opts.repo_url = rf.repo_url.clone();
+                opts.source_ref = rf.resolved_sha.clone();
+                if let Err(e) = compile_pack(&opts) {
+                    eprintln!("Auto-sync error: {}", e);
+                }
+            }
+            let _ = args;
+        });
+    }
 
     let llama_model = env_or(&["LORE_LLM_MODEL", "ZIK_LLM_MODEL", "LLAMA_MODEL"], "lore-cpu");
     let _managed_llama = if spawn_llama && mode != RagMode::Extractive {
@@ -789,8 +1125,144 @@ fn cmd_serve(args: &[String]) -> Result<ExitCode, String> {
 
     let llm = build_llm_from_env()?;
     let auto_synth = env_or(&["LORE_AUTO_SYNTHESIZE", "ZIK_AUTO_SYNTHESIZE"], "0") == "1" || spawn_llama;
-    let engine = Arc::new(RagEngine::new(reg, llm, mode, api_key, auto_synth));
+    let engine = Arc::new(RagEngine::with_gaps_log(reg, llm, mode, api_key, auto_synth, gaps_log));
     run_http_server(&format!("{}:{}", bind, port), engine)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_mcp(args: &[String]) -> Result<ExitCode, String> {
+    let mut resources = PathBuf::from(env_or(&["LORE_RESOURCES", "ZIK_RESOURCES", "RAG_RESOURCES"], "resources"));
+    let mut mode_str = env_or(&["LORE_MODE", "ZIK_MODE", "RAG_MODE"], "extractive");
+    let mut identity_path = env_opt(&["LORE_IDENTITY"]).map(PathBuf::from);
+    let mut passphrase = env_opt(&["LORE_PASSPHRASE"]);
+    let mut verify_key_path = env_opt(&["LORE_VERIFY_KEY"]).map(PathBuf::from);
+    let mut require_signed = env_or(&["LORE_REQUIRE_SIGNED"], "0") == "1";
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--resources" | "-r" => {
+                i += 1;
+                resources = PathBuf::from(req_val(args, i, "--resources")?);
+            }
+            "--mode" | "-m" => {
+                i += 1;
+                mode_str = req_val(args, i, "--mode")?.to_string();
+            }
+            "--identity" => {
+                i += 1;
+                identity_path = Some(PathBuf::from(req_val(args, i, "--identity")?));
+            }
+            "--passphrase" => {
+                i += 1;
+                passphrase = Some(req_val(args, i, "--passphrase")?.to_string());
+            }
+            "--verify-key" => {
+                i += 1;
+                verify_key_path = Some(PathBuf::from(req_val(args, i, "--verify-key")?));
+            }
+            "--require-signed" => require_signed = true,
+            other => return Err(format!("Unknown option '{}' for 'lore mcp'", other)),
+        }
+        i += 1;
+    }
+
+    let mode = RagMode::parse(&mode_str)?;
+    let creds = DecryptCredentials::from_all_sources(
+        identity_path.as_deref(),
+        passphrase,
+        verify_key_path.as_deref(),
+        require_signed,
+    )?;
+    let reg = Arc::new(PackRegistry::new_with_credentials(resources, None, creds)?);
+    let llm = build_llm_from_env()?;
+    let auto_synth = env_or(&["LORE_AUTO_SYNTHESIZE"], "0") == "1";
+    let engine = Arc::new(RagEngine::new(reg, llm, mode, String::new(), auto_synth));
+    run_mcp_stdio(engine)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_bot(args: &[String]) -> Result<ExitCode, String> {
+    let mut resources = PathBuf::from(env_or(&["LORE_RESOURCES", "ZIK_RESOURCES", "RAG_RESOURCES"], "resources"));
+    let mut mode_str = env_or(&["LORE_MODE", "ZIK_MODE", "RAG_MODE"], "auto");
+    let mut target_pack = env_or(&["LORE_MODEL", "ZIK_MODEL", "RAG_MODEL"], "auto");
+    let mut discord_token = env_opt(&["DISCORD_BOT_TOKEN", "LORE_DISCORD_TOKEN"]);
+    let mut prefix = env_or(&["LORE_BOT_PREFIX"], "!");
+    let mut bind = env_or(&["LORE_BIND"], "127.0.0.1");
+    let mut port: u16 = env_or(&["LORE_PORT"], "8090").parse().unwrap_or(8090);
+    let mut identity_path = env_opt(&["LORE_IDENTITY"]).map(PathBuf::from);
+    let mut passphrase = env_opt(&["LORE_PASSPHRASE"]);
+    let mut verify_key_path = env_opt(&["LORE_VERIFY_KEY"]).map(PathBuf::from);
+    let mut require_signed = env_or(&["LORE_REQUIRE_SIGNED"], "0") == "1";
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--resources" | "-r" => {
+                i += 1;
+                resources = PathBuf::from(req_val(args, i, "--resources")?);
+            }
+            "--mode" | "-m" => {
+                i += 1;
+                mode_str = req_val(args, i, "--mode")?.to_string();
+            }
+            "--pack" | "--model" | "-p" => {
+                i += 1;
+                target_pack = req_val(args, i, "--pack")?.to_string();
+            }
+            "--discord-token" => {
+                i += 1;
+                discord_token = Some(req_val(args, i, "--discord-token")?.to_string());
+            }
+            "--prefix" => {
+                i += 1;
+                prefix = req_val(args, i, "--prefix")?.to_string();
+            }
+            "--bind" => {
+                i += 1;
+                bind = req_val(args, i, "--bind")?.to_string();
+            }
+            "--port" => {
+                i += 1;
+                port = req_val(args, i, "--port")?
+                    .parse()
+                    .map_err(|_| "Invalid --port".to_string())?;
+            }
+            "--identity" => {
+                i += 1;
+                identity_path = Some(PathBuf::from(req_val(args, i, "--identity")?));
+            }
+            "--passphrase" => {
+                i += 1;
+                passphrase = Some(req_val(args, i, "--passphrase")?.to_string());
+            }
+            "--verify-key" => {
+                i += 1;
+                verify_key_path = Some(PathBuf::from(req_val(args, i, "--verify-key")?));
+            }
+            "--require-signed" => require_signed = true,
+            other => return Err(format!("Unknown option '{}' for 'lore bot'", other)),
+        }
+        i += 1;
+    }
+
+    let mode = RagMode::parse(&mode_str)?;
+    let creds = DecryptCredentials::from_all_sources(
+        identity_path.as_deref(),
+        passphrase,
+        verify_key_path.as_deref(),
+        require_signed,
+    )?;
+    let reg = Arc::new(PackRegistry::new_with_credentials(resources, None, creds)?);
+    let llm = build_llm_from_env()?;
+    let auto_synth = env_or(&["LORE_AUTO_SYNTHESIZE"], "0") == "1";
+    let engine = Arc::new(RagEngine::new(reg, llm, mode, String::new(), auto_synth));
+
+    if let Some(tok) = discord_token {
+        run_discord_bot(engine, &tok, &prefix, &target_pack)?;
+    } else {
+        run_webhook_bot(engine, &format!("{}:{}", bind, port), &target_pack)?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 

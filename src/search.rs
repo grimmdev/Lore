@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use flate2::read::DeflateDecoder;
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{decrypt_lore_bytes, is_encrypted_envelope, DecryptCredentials};
+use crate::crypto::{
+    decrypt_lore_bytes, is_encrypted_envelope, split_and_verify_signature, DecryptCredentials,
+};
 use crate::format::{
     decode_numbered_lines, decode_postings, ChunkKind, CitationPolicy, PackHeader, PackIndex,
     PackManifest, SourceRef, FIELD_BODY, FIELD_EXACT, FIELD_PATH, FIELD_SCOPE, HEADER_SIZE,
@@ -78,6 +80,8 @@ pub struct LorePack {
     pub path: PathBuf,
     pub file_size: u64,
     pub encrypted: bool,
+    pub signed: bool,
+    pub signature_verified: Option<bool>,
     pub header: PackHeader,
     pub index: PackIndex,
     storage: PackStorage,
@@ -104,31 +108,63 @@ impl LorePack {
             ));
         }
 
-        let mut magic = [0u8; 4];
-        f.read_exact(&mut magic)
-            .map_err(|e| format!("Failed reading .lore magic: {}", e))?;
+        // Fast check: if verification is requested or if a signature trailer may be present, inspect tail
+        let mut raw_bytes_opt: Option<Vec<u8>> = None;
+        let need_full_read = creds.verify_key.is_some() || creds.require_signed;
+        let mut signed = false;
+        let mut signature_verified = None;
 
-        let (encrypted, storage, plaintext_len, hdr_buf, comp_idx) = if is_encrypted_envelope(&magic) {
-            f.seek(SeekFrom::Start(0))
-                .map_err(|e| format!("Seek failed: {}", e))?;
-            let mut envelope = Vec::with_capacity(file_size as usize);
-            f.read_to_end(&mut envelope)
-                .map_err(|e| format!("Failed reading encrypted .lore pack: {}", e))?;
-            let decrypted = decrypt_lore_bytes(&envelope, creds)?;
-            if decrypted.len() < HEADER_SIZE {
-                return Err("Decrypted .lore payload is too small".to_string());
+        if need_full_read || file_size <= 8 * 1024 * 1024 {
+            let mut all = Vec::with_capacity(file_size as usize);
+            f.read_to_end(&mut all)
+                .map_err(|e| format!("Failed reading .lore pack: {}", e))?;
+            let (payload_slice, is_sig, sig_ok) = split_and_verify_signature(
+                &all,
+                creds.verify_key.as_ref(),
+                creds.require_signed,
+            )?;
+            signed = is_sig;
+            signature_verified = sig_ok;
+            if is_sig || is_encrypted_envelope(payload_slice) {
+                raw_bytes_opt = Some(payload_slice.to_vec());
+            } else {
+                drop(all);
+                f.seek(SeekFrom::Start(0))
+                    .map_err(|e| format!("Seek failed: {}", e))?;
             }
-            let mut hdr_buf = [0u8; HEADER_SIZE];
-            hdr_buf.copy_from_slice(&decrypted[0..HEADER_SIZE]);
-            let header = PackHeader::decode(&hdr_buf)?;
-            if header.index_offset + header.index_len > decrypted.len() as u64 {
-                return Err("Corrupted .lore pack: index section exceeds payload bounds".to_string());
+        }
+
+        let (encrypted, storage, hdr_buf, comp_idx) = if let Some(payload) = raw_bytes_opt {
+            if is_encrypted_envelope(&payload) {
+                let decrypted = decrypt_lore_bytes(&payload, creds)?;
+                if decrypted.len() < HEADER_SIZE {
+                    return Err("Decrypted .lore payload is too small".to_string());
+                }
+                let mut hdr_buf = [0u8; HEADER_SIZE];
+                hdr_buf.copy_from_slice(&decrypted[0..HEADER_SIZE]);
+                let header = PackHeader::decode(&hdr_buf)?;
+                if header.index_offset + header.index_len > decrypted.len() as u64 {
+                    return Err("Corrupted .lore pack: index section exceeds payload bounds".to_string());
+                }
+                let idx_start = header.index_offset as usize;
+                let idx_end = idx_start + (header.index_len as usize);
+                let comp_idx = decrypted[idx_start..idx_end].to_vec();
+                (true, PackStorage::Memory(Arc::new(decrypted)), hdr_buf, comp_idx)
+            } else {
+                if payload.len() < HEADER_SIZE {
+                    return Err("Signed .lore payload is too small".to_string());
+                }
+                let mut hdr_buf = [0u8; HEADER_SIZE];
+                hdr_buf.copy_from_slice(&payload[0..HEADER_SIZE]);
+                let header = PackHeader::decode(&hdr_buf)?;
+                if header.index_offset + header.index_len > payload.len() as u64 {
+                    return Err("Corrupted .lore pack: index section exceeds payload bounds".to_string());
+                }
+                let idx_start = header.index_offset as usize;
+                let idx_end = idx_start + (header.index_len as usize);
+                let comp_idx = payload[idx_start..idx_end].to_vec();
+                (false, PackStorage::Memory(Arc::new(payload)), hdr_buf, comp_idx)
             }
-            let idx_start = header.index_offset as usize;
-            let idx_end = idx_start + (header.index_len as usize);
-            let comp_idx = decrypted[idx_start..idx_end].to_vec();
-            let pt_len = decrypted.len() as u64;
-            (true, PackStorage::Memory(Arc::new(decrypted)), pt_len, hdr_buf, comp_idx)
         } else {
             if file_size < HEADER_SIZE as u64 {
                 return Err(format!(
@@ -136,8 +172,6 @@ impl LorePack {
                     path.display()
                 ));
             }
-            f.seek(SeekFrom::Start(0))
-                .map_err(|e| format!("Seek failed: {}", e))?;
             let mut hdr_buf = [0u8; HEADER_SIZE];
             f.read_exact(&mut hdr_buf)
                 .map_err(|e| format!("Failed reading .lore header: {}", e))?;
@@ -150,11 +184,10 @@ impl LorePack {
             let mut comp_idx = vec![0u8; header.index_len as usize];
             f.read_exact(&mut comp_idx)
                 .map_err(|e| format!("Failed reading compressed index: {}", e))?;
-            (false, PackStorage::Disk(path.to_path_buf()), file_size, hdr_buf, comp_idx)
+            (false, PackStorage::Disk(path.to_path_buf()), hdr_buf, comp_idx)
         };
 
         let header = PackHeader::decode(&hdr_buf)?;
-        let _ = plaintext_len;
         let raw_idx = inflate_bytes(&comp_idx)?;
         let index: PackIndex = PackIndex::from_binary_blob(&raw_idx)?;
 
@@ -167,6 +200,8 @@ impl LorePack {
             path: path.to_path_buf(),
             file_size,
             encrypted,
+            signed,
+            signature_verified,
             header,
             index,
             storage,

@@ -520,7 +520,7 @@ fn hybrid_pqc_mlkem768_x25519_and_passphrase_encrypted_packs() {
     assert!(LorePack::open(&pqc_lore).is_err());
     let wrong_creds = DecryptCredentials {
         identity: Some(wrong_identity),
-        passphrase: None,
+        ..Default::default()
     };
     assert!(LorePack::open_with_credentials(&pqc_lore, &wrong_creds).is_err());
 
@@ -532,7 +532,7 @@ fn hybrid_pqc_mlkem768_x25519_and_passphrase_encrypted_packs() {
     fs::write(&tampered_path, &tampered).unwrap();
     let good_creds = DecryptCredentials {
         identity: Some(identity),
-        passphrase: None,
+        ..Default::default()
     };
     assert!(LorePack::open_with_credentials(&tampered_path, &good_creds).is_err());
 
@@ -556,18 +556,176 @@ fn hybrid_pqc_mlkem768_x25519_and_passphrase_encrypted_packs() {
     compile_pack(&pass_opts).unwrap();
 
     let bad_pass = DecryptCredentials {
-        identity: None,
         passphrase: Some("wrong-passphrase".to_string()),
+        ..Default::default()
     };
     assert!(LorePack::open_with_credentials(&pass_lore, &bad_pass).is_err());
 
     let ok_pass = DecryptCredentials {
-        identity: None,
         passphrase: Some("correct-horse-pqc-battery".to_string()),
+        ..Default::default()
     };
     let opened = LorePack::open_with_credentials(&pass_lore, &ok_pass).unwrap();
     assert!(opened.encrypted);
     assert!(!opened.search("Which port does VaultCore use?", 3).is_empty());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn remote_url_parsing_and_github_policy_config() {
+    use lore::policy::LorePolicy;
+    use lore::remote::{is_remote_git_source, parse_github_slug, parse_owner_repo_pair};
+
+    assert!(is_remote_git_source("https://github.com/pallets/flask"));
+    assert!(is_remote_git_source("gh:BurntSushi/ripgrep"));
+    assert!(is_remote_git_source("git@github.com:org/repo.git"));
+    assert!(!is_remote_git_source("../JellyEmu"));
+
+    assert_eq!(
+        parse_github_slug("gh:Jellyfin-PG/JellyEmu"),
+        Some(("Jellyfin-PG".to_string(), "JellyEmu".to_string(), None))
+    );
+    assert_eq!(
+        parse_github_slug("https://github.com/pallets/flask/tree/3.0.x"),
+        Some(("pallets".to_string(), "flask".to_string(), Some("3.0.x".to_string())))
+    );
+    assert_eq!(
+        parse_owner_repo_pair("owner/repo"),
+        Some(("owner".to_string(), "repo".to_string()))
+    );
+
+    let mut policy = LorePolicy::default();
+    policy
+        .parse_toml(
+            r#"
+github_repo = "acme/widget"
+github_issues = "closed"
+github_discussions = true
+max_issues = 45
+"#,
+        )
+        .unwrap();
+    assert_eq!(policy.github_repo.as_deref(), Some("acme/widget"));
+    assert_eq!(policy.github_issues.as_deref(), Some("closed"));
+    assert!(policy.github_discussions);
+    assert_eq!(policy.max_issues, Some(45));
+}
+
+#[test]
+fn hybrid_pqc_signing_call_graph_mcp_and_ui_gap_telemetry() {
+    use lore::crypto::{save_signing_keypair, sign_lore_file};
+    use lore::mcp::handle_mcp_request;
+
+    let tmp = make_temp_dir("full_platform");
+    let repo = tmp.join("nexus");
+    let res_dir = tmp.join("resources");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(&res_dir).unwrap();
+
+    fs::write(
+        repo.join("README.md"),
+        "# NexusCore\nNexusCore is a distributed job scheduler.\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/scheduler.rs"),
+        "pub trait JobRunner { fn run(&self); }\npub struct CronService;\nimpl JobRunner for CronService {\n    fn run(&self) {}\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/api_controller.rs"),
+        "pub fn dispatch_cron(svc: &CronService) {\n    svc.run();\n}\n",
+    )
+    .unwrap();
+
+    let lore_file = res_dir.join("nexus.lore");
+    let mut opts = PackBuildOptions::minimal(repo, lore_file.clone());
+    opts.slug = Some("nexus".to_string());
+    compile_pack(&opts).unwrap();
+
+    // 1. Hybrid ML-DSA-65 + Ed25519 signing & verification
+    let sign_sec = tmp.join("pub.signkey");
+    let sign_pub = tmp.join("pub.signkey.pub");
+    let (sk, pk) = save_signing_keypair(&sign_sec, &sign_pub).unwrap();
+
+    // Requiring signature on unsigned pack must fail
+    let require_creds = DecryptCredentials {
+        identity: None,
+        passphrase: None,
+        verify_key: Some(pk.clone()),
+        require_signed: true,
+    };
+    assert!(LorePack::open_with_credentials(&lore_file, &require_creds).is_err());
+
+    // Sign the pack, then verify it loads cleanly
+    sign_lore_file(&lore_file, &sk).unwrap();
+    let verified_pack = LorePack::open_with_credentials(&lore_file, &require_creds).unwrap();
+    assert!(verified_pack.signed);
+    assert_eq!(verified_pack.signature_verified, Some(true));
+
+    // 2. Pure-Rust Call-Graph & Type Hierarchy Fact Cards
+    let cg_hits = verified_pack.search("Which files call CronService?", 3);
+    assert!(!cg_hits.is_empty());
+    assert!(cg_hits
+        .iter()
+        .any(|h| h.kind == "fact-card" && h.text.contains("api_controller.rs")));
+
+    let impl_hits = verified_pack.search("What implements JobRunner?", 3);
+    assert!(!impl_hits.is_empty());
+    assert!(impl_hits[0].text.contains("CronService"));
+
+    // 3. MCP JSON-RPC tool calls (`initialize`, `tools/list`, `tools/call` -> `ask_pack`)
+    let reg = Arc::new(PackRegistry::new_with_credentials(res_dir, None, require_creds).unwrap());
+    let llm = CpuLlmClient::new("http://127.0.0.1:9".to_string(), "none".to_string(), 0.5).unwrap();
+    let engine = Arc::new(RagEngine::new(
+        Arc::clone(&reg),
+        llm,
+        RagMode::Extractive,
+        String::new(),
+        false,
+    ));
+
+    let init = handle_mcp_request(&engine, "initialize", &serde_json::json!({})).unwrap();
+    assert_eq!(init["serverInfo"]["name"], "lore");
+
+    let tools = handle_mcp_request(&engine, "tools/list", &serde_json::json!({})).unwrap();
+    assert!(tools["tools"].as_array().unwrap().len() >= 4);
+
+    let mcp_ask = handle_mcp_request(
+        &engine,
+        "tools/call",
+        &serde_json::json!({
+            "name": "ask_pack",
+            "arguments": { "pack": "nexus", "question": "What implements JobRunner?" }
+        }),
+    )
+    .unwrap();
+    assert!(mcp_ask["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("CronService"));
+
+    // 4. `/ui` inspector and `/v1/gaps` telemetry
+    let api_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = api_listener.local_addr().unwrap().port();
+    let eng_srv = Arc::clone(&engine);
+    thread::spawn(move || serve_listener(api_listener, eng_srv));
+
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+    let base = format!("http://127.0.0.1:{}", port);
+
+    let ui_html = agent.get(&format!("{}/ui", base)).call().unwrap().into_string().unwrap();
+    assert!(ui_html.contains("Lore Inspector"));
+
+    // Trigger an abstention and verify `/v1/gaps` records it
+    let _ = engine.answer("nexus", "Does NexusCore support COBOL punch cards?");
+    let gaps: serde_json::Value = agent.get(&format!("{}/v1/gaps", base)).call().unwrap().into_json().unwrap();
+    assert_eq!(gaps["metrics"]["abstentions"], 1);
+    assert!(gaps["top_unanswered"][0]["question"]
+        .as_str()
+        .unwrap()
+        .contains("COBOL"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

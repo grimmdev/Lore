@@ -1,12 +1,16 @@
+pub mod ast;
 pub mod audit;
+pub mod bot;
 pub mod crypto;
 pub mod eval;
 pub mod format;
 pub mod ingest;
 pub mod llm;
+pub mod mcp;
 pub mod pack;
 pub mod policy;
 pub mod registry;
+pub mod remote;
 pub mod search;
 pub mod server;
 pub mod tokenize;

@@ -23,3 +23,9 @@ refuse_topics = [
   "license keygen",
   "bypass activation"
 ]
+
+# Optional GitHub Issues & Discussions ingestion (also available via CLI flags)
+# github_repo = "owner/repo"
+# github_issues = "closed"       # none | closed | open | all
+# github_discussions = false     # requires GITHUB_TOKEN / GH_TOKEN
+# max_issues = 60

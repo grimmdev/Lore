@@ -2,7 +2,7 @@
 
 Because `.lore` packs separate the **compressed knowledge index** from the **CPU language model** (which lives in `models/`), pack sizes stay small even for large repositories.
 
-All measurements below were taken with `target/release/lore.exe` (`3.09 MB` Windows binary) on a local machine.
+All measurements below were taken with `target/release/lore.exe` (`3.64 MB` Windows binary) on a local machine.
 
 ---
 

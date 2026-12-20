@@ -8,6 +8,7 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use sha2::{Digest, Sha256};
 
+use crate::ast::build_call_graph_cards;
 use crate::crypto::{encrypt_lore_bytes, EncryptTarget};
 use crate::format::{
     decode_numbered_lines, encode_numbered_lines, encode_postings, ChunkKind, ChunkMeta,
@@ -138,6 +139,11 @@ pub fn compile_pack(opts: &PackBuildOptions) -> Result<PackManifest, String> {
     let hide_paths = depth.hides_internal_paths(citation_policy);
 
     let mut corpus = ingest_sources(&canon_source, &opts.extra_docs, depth, citation_policy, &policy)?;
+
+    // Build pure-Rust architectural & call-graph Fact Cards
+    let arch_cards = build_call_graph_cards(&corpus.files, depth);
+    corpus.fact_card_count += arch_cards.len() as u32;
+    corpus.chunks.extend(arch_cards);
 
     // Optional offline build-time LLM Q&A distillation (`--distill` / `--distill-only`)
     if let Some(ref llm) = opts.distill_llm {

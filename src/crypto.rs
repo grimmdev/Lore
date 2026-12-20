@@ -4,6 +4,9 @@ use std::path::Path;
 use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use ed25519_dalek::{Signature as EdSignature, Signer as EdSigner, SigningKey as EdSigningKey, Verifier as EdVerifier, VerifyingKey as EdVerifyingKey};
+use fips204::ml_dsa_65;
+use fips204::traits::{SerDes, Signer as MlSigner, Verifier as MlVerifier};
 use hkdf::Hkdf;
 use ml_kem::kem::{Decapsulate, Encapsulate};
 use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
@@ -44,19 +47,272 @@ pub enum EncryptTarget {
 pub struct DecryptCredentials {
     pub identity: Option<HybridIdentity>,
     pub passphrase: Option<String>,
+    pub verify_key: Option<SigningPublicKey>,
+    pub require_signed: bool,
 }
 
 impl DecryptCredentials {
     pub fn from_sources(identity_path: Option<&Path>, passphrase: Option<String>) -> Result<Self, String> {
+        Self::from_all_sources(identity_path, passphrase, None, false)
+    }
+
+    pub fn from_all_sources(
+        identity_path: Option<&Path>,
+        passphrase: Option<String>,
+        verify_key_path: Option<&Path>,
+        require_signed: bool,
+    ) -> Result<Self, String> {
         let identity = match identity_path {
             Some(p) => Some(load_identity(p)?),
+            None => None,
+        };
+        let verify_key = match verify_key_path {
+            Some(p) => Some(load_signing_public(p)?),
             None => None,
         };
         Ok(Self {
             identity,
             passphrase: passphrase.filter(|s| !s.is_empty()),
+            verify_key,
+            require_signed,
         })
     }
+}
+
+pub const SIG_MAGIC: [u8; 4] = *b"LSIG";
+pub const SIG_VERSION: u16 = 1;
+const ED25519_SIG_LEN: usize = 64;
+const MLDSA65_SIG_LEN: usize = 3309;
+const SIG_KEY_ID_LEN: usize = 16;
+const SIG_TRAILER_LEN: usize = ED25519_SIG_LEN + MLDSA65_SIG_LEN + SIG_KEY_ID_LEN + 4 + 2 + 8;
+const SIG_CONTEXT: &[u8] = b"lore-hybrid-sig-mldsa65-ed25519-v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SigningPublicKey {
+    pub algorithm: String,
+    pub key_id_hex: String,
+    pub ed25519_pk_hex: String,
+    pub mldsa65_pk_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SigningSecretKey {
+    pub algorithm: String,
+    pub key_id_hex: String,
+    pub ed25519_sk_hex: String,
+    pub ed25519_pk_hex: String,
+    pub mldsa65_sk_hex: String,
+    pub mldsa65_pk_hex: String,
+}
+
+pub fn generate_signing_keypair() -> Result<(SigningSecretKey, SigningPublicKey), String> {
+    let ed_sk = EdSigningKey::generate(&mut OsRng);
+    let ed_pk = ed_sk.verifying_key();
+    let (ml_pk, ml_sk) = ml_dsa_65::try_keygen_with_rng(&mut OsRng)
+        .map_err(|_| "ML-DSA-65 keygen failed".to_string())?;
+
+    let ed_pk_bytes = ed_pk.to_bytes();
+    let ml_pk_bytes = ml_pk.into_bytes();
+    let key_id = compute_signing_key_id(&ed_pk_bytes, &ml_pk_bytes);
+    let key_id_hex = hex_encode(&key_id);
+
+    let pub_key = SigningPublicKey {
+        algorithm: "ML-DSA-65+Ed25519".to_string(),
+        key_id_hex: key_id_hex.clone(),
+        ed25519_pk_hex: hex_encode(&ed_pk_bytes),
+        mldsa65_pk_hex: hex_encode(&ml_pk_bytes),
+    };
+    let sec_key = SigningSecretKey {
+        algorithm: "ML-DSA-65+Ed25519".to_string(),
+        key_id_hex,
+        ed25519_sk_hex: hex_encode(&ed_sk.to_bytes()),
+        ed25519_pk_hex: hex_encode(&ed_pk_bytes),
+        mldsa65_sk_hex: hex_encode(&ml_sk.into_bytes()),
+        mldsa65_pk_hex: hex_encode(&ml_pk_bytes),
+    };
+    Ok((sec_key, pub_key))
+}
+
+pub fn save_signing_keypair(
+    secret_path: &Path,
+    pub_path: &Path,
+) -> Result<(SigningSecretKey, SigningPublicKey), String> {
+    let (sec, pub_k) = generate_signing_keypair()?;
+    for p in [secret_path, pub_path] {
+        if let Some(parent) = p.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    fs::write(secret_path, serde_json::to_string_pretty(&sec).unwrap())
+        .map_err(|e| format!("Failed writing signing key '{}': {}", secret_path.display(), e))?;
+    fs::write(pub_path, serde_json::to_string_pretty(&pub_k).unwrap())
+        .map_err(|e| format!("Failed writing verify key '{}': {}", pub_path.display(), e))?;
+    Ok((sec, pub_k))
+}
+
+pub fn load_signing_secret(path: &Path) -> Result<SigningSecretKey, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("Failed reading signing key '{}': {}", path.display(), e))?;
+    serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid signing key JSON in '{}': {}", path.display(), e))
+}
+
+pub fn load_signing_public(path: &Path) -> Result<SigningPublicKey, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("Failed reading verify key '{}': {}", path.display(), e))?;
+    serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid verify key JSON in '{}': {}", path.display(), e))
+}
+
+fn compute_signing_key_id(ed_pk: &[u8], ml_pk: &[u8]) -> [u8; SIG_KEY_ID_LEN] {
+    use sha2::Digest;
+    let mut h = Sha256::new();
+    h.update(SIG_CONTEXT);
+    h.update(ed_pk);
+    h.update(ml_pk);
+    let dig = h.finalize();
+    let mut out = [0u8; SIG_KEY_ID_LEN];
+    out.copy_from_slice(&dig[..SIG_KEY_ID_LEN]);
+    out
+}
+
+fn pack_digest_for_sig(payload: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut h = Sha256::new();
+    h.update(SIG_CONTEXT);
+    h.update((payload.len() as u64).to_le_bytes());
+    h.update(payload);
+    h.finalize().into()
+}
+
+pub fn has_signature_trailer(file_bytes: &[u8]) -> Option<usize> {
+    if file_bytes.len() < SIG_TRAILER_LEN {
+        return None;
+    }
+    let tail_start = file_bytes.len() - SIG_TRAILER_LEN;
+    let meta_start = file_bytes.len() - 14;
+    if file_bytes[meta_start..meta_start + 4] != SIG_MAGIC {
+        return None;
+    }
+    let ver = u16::from_le_bytes(file_bytes[meta_start + 4..meta_start + 6].try_into().unwrap());
+    if ver != SIG_VERSION {
+        return None;
+    }
+    let payload_len =
+        u64::from_le_bytes(file_bytes[meta_start + 6..meta_start + 14].try_into().unwrap()) as usize;
+    if payload_len == tail_start {
+        Some(payload_len)
+    } else {
+        None
+    }
+}
+
+/// Signs a `.lore` file (plaintext or `LENC` encrypted) in-place with an attached `LSIG` trailer
+/// containing both Ed25519 and ML-DSA-65 (FIPS 204) signatures.
+pub fn sign_lore_file(pack_path: &Path, sec: &SigningSecretKey) -> Result<String, String> {
+    let raw = fs::read(pack_path)
+        .map_err(|e| format!("Failed reading '{}': {}", pack_path.display(), e))?;
+    let payload = match has_signature_trailer(&raw) {
+        Some(plen) => &raw[..plen],
+        None => raw.as_slice(),
+    };
+
+    let ed_sk_bytes = hex_decode_exact::<32>(&sec.ed25519_sk_hex, "ed25519_sk_hex")?;
+    let ed_sk = EdSigningKey::from_bytes(&ed_sk_bytes);
+
+    let ml_sk_vec = hex_decode_vec(&sec.mldsa65_sk_hex, "mldsa65_sk_hex")?;
+    let ml_sk_arr: [u8; 4032] = ml_sk_vec
+        .try_into()
+        .map_err(|_| "Invalid ML-DSA-65 secret key length".to_string())?;
+    let ml_sk = ml_dsa_65::PrivateKey::try_from_bytes(ml_sk_arr)
+        .map_err(|_| "Failed decoding ML-DSA-65 secret key".to_string())?;
+
+    let key_id = hex_decode_exact::<SIG_KEY_ID_LEN>(&sec.key_id_hex, "key_id_hex")?;
+    let digest = pack_digest_for_sig(payload);
+
+    let ed_sig = ed_sk.sign(&digest).to_bytes();
+    let ml_sig = ml_sk
+        .try_sign_with_rng(&mut OsRng, &digest, SIG_CONTEXT)
+        .map_err(|_| "ML-DSA-65 signing failed".to_string())?;
+
+    let mut signed_bytes = Vec::with_capacity(payload.len() + SIG_TRAILER_LEN);
+    signed_bytes.extend_from_slice(payload);
+    signed_bytes.extend_from_slice(&ed_sig);
+    signed_bytes.extend_from_slice(&ml_sig);
+    signed_bytes.extend_from_slice(&key_id);
+    signed_bytes.extend_from_slice(&SIG_MAGIC);
+    signed_bytes.extend_from_slice(&SIG_VERSION.to_le_bytes());
+    signed_bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+
+    let tmp = pack_path.with_extension("lore.sigtmp");
+    fs::write(&tmp, &signed_bytes).map_err(|e| e.to_string())?;
+    if pack_path.exists() {
+        let _ = fs::remove_file(pack_path);
+    }
+    fs::rename(&tmp, pack_path).map_err(|e| e.to_string())?;
+    Ok(sec.key_id_hex.clone())
+}
+
+/// Strips any `LSIG` trailer and verifies both Ed25519 and ML-DSA-65 signatures if `verify_key` or `require_signed` is set.
+/// Returns `(payload_slice, is_signed, signature_verified)`.
+pub fn split_and_verify_signature<'a>(
+    file_bytes: &'a [u8],
+    verify_key: Option<&SigningPublicKey>,
+    require_signed: bool,
+) -> Result<(&'a [u8], bool, Option<bool>), String> {
+    let Some(plen) = has_signature_trailer(file_bytes) else {
+        if require_signed || verify_key.is_some() {
+            return Err("Pack is unsigned, but signature verification is required".to_string());
+        }
+        return Ok((file_bytes, false, None));
+    };
+
+    let payload = &file_bytes[..plen];
+    let trailer = &file_bytes[plen..];
+
+    let Some(pub_k) = verify_key else {
+        if require_signed {
+            return Err("Pack is signed, but no verify key (--verify-key) was provided".to_string());
+        }
+        return Ok((payload, true, None));
+    };
+
+    let ed_sig_bytes: [u8; ED25519_SIG_LEN] = trailer[0..ED25519_SIG_LEN].try_into().unwrap();
+    let ml_sig_bytes: [u8; MLDSA65_SIG_LEN] =
+        trailer[ED25519_SIG_LEN..ED25519_SIG_LEN + MLDSA65_SIG_LEN]
+            .try_into()
+            .unwrap();
+    let key_id_bytes =
+        &trailer[ED25519_SIG_LEN + MLDSA65_SIG_LEN..ED25519_SIG_LEN + MLDSA65_SIG_LEN + SIG_KEY_ID_LEN];
+
+    let expected_id = hex_decode_exact::<SIG_KEY_ID_LEN>(&pub_k.key_id_hex, "key_id_hex")?;
+    if key_id_bytes != expected_id {
+        return Err("Pack signature key ID does not match --verify-key".to_string());
+    }
+
+    let ed_pk_bytes = hex_decode_exact::<32>(&pub_k.ed25519_pk_hex, "ed25519_pk_hex")?;
+    let ed_pk = EdVerifyingKey::from_bytes(&ed_pk_bytes)
+        .map_err(|_| "Invalid Ed25519 verifying key".to_string())?;
+    let ed_sig = EdSignature::from_bytes(&ed_sig_bytes);
+
+    let ml_pk_vec = hex_decode_vec(&pub_k.mldsa65_pk_hex, "mldsa65_pk_hex")?;
+    let ml_pk_arr: [u8; 1952] = ml_pk_vec
+        .try_into()
+        .map_err(|_| "Invalid ML-DSA-65 public key length".to_string())?;
+    let ml_pk = ml_dsa_65::PublicKey::try_from_bytes(ml_pk_arr)
+        .map_err(|_| "Failed decoding ML-DSA-65 public key".to_string())?;
+
+    let digest = pack_digest_for_sig(payload);
+    if ed_pk.verify(&digest, &ed_sig).is_err() {
+        return Err("Ed25519 pack signature verification FAILED (pack tampered or wrong key)".to_string());
+    }
+    if !ml_pk.verify(&digest, &ml_sig_bytes, SIG_CONTEXT) {
+        return Err("ML-DSA-65 post-quantum signature verification FAILED (pack tampered or wrong key)".to_string());
+    }
+
+    Ok((payload, true, Some(true)))
 }
 
 /// Generates a hybrid Post-Quantum (ML-KEM-768) + Traditional (X25519) keypair.
