@@ -6,7 +6,7 @@
 
 > Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code?
 
-**See the workflow in action:** [Live Interactive Demo (grimmdev.github.io/Lore)](https://grimmdev.github.io/Lore/). Watch how Lore turns a repo from `lore pack` and `lore audit` straight into live Discord, API, and MCP answers in milliseconds, so repeated support questions stop eating up engineering time.
+**See the workflow in action:** [Live Interactive Demo](https://grimmdev.github.io/Lore/). Watch how Lore turns a repo from `lore pack` and `lore audit` straight into live Discord, API, and MCP answers in milliseconds, so repeated support questions stop eating up engineering time.
 
 Most support bots either hallucinate, leak proprietary code, or need vector databases and GPU servers just to answer basic project questions.
 
