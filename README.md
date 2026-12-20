@@ -6,9 +6,11 @@
 
 Interactive docs and animated preview: [docs/index.html](docs/index.html)
 
-Lore turns a code repository and its docs into a small, portable `.lore` file so a lightweight CPU model can answer project questions accurately.
+**Have you ever wanted to turn buried docs, closed GitHub issues, and source code into instant, reliable answers without setting up vector databases or GPU servers?**
 
-Instead of spinning up a vector database or exposing raw source files to a bot, you compile a project once into a compressed `.lore` pack, drop it into `resources/`, and run `lore serve`. You get a CLI and an OpenAI-compatible HTTP API (`/v1/chat/completions`) that works with **llmanywhere**, Discord bots, or any OpenAI client.
+Most support bots either hallucinate, leak proprietary code, or need heavy cloud infrastructure just to answer basic project questions.
+
+**Lore** compiles your repositories, PDFs, OpenAPI specs, and GitHub discussions into a single compressed `.lore` knowledge pack, with strict depth controls (`docs` up to `deep`) and optional post-quantum encryption so private code stays locked down. Drop packs into `resources/`, point a lightweight CPU model (or extractive mode) at them, and serve cited answers in ~4 ms through an OpenAI-compatible HTTP API (`/v1/chat/completions`), CLI, MCP server, or Discord/Slack bot.
 
 ## Why `.lore` packs?
 
