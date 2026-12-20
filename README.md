@@ -1,0 +1,133 @@
+<p align="center">
+  <img src="assets/lore-icon-round.png" alt="Lore icon" width="112" />
+</p>
+
+# Lore
+
+Lore turns a code repository and its docs into a small, portable `.lore` file so a lightweight CPU model can answer project questions accurately.
+
+Instead of spinning up a vector database or exposing raw source files to a bot, you compile a project once into a compressed `.lore` pack, drop it into `resources/`, and run `lore serve`. You get a CLI and an OpenAI-compatible HTTP API (`/v1/chat/completions`) that works with **llmanywhere**, Discord bots, or any OpenAI client.
+
+## Why `.lore` packs?
+
+- **Small and fast**: A ~3.5 MB codebase with 240+ files packs down to ~1.4 MB (or ~280 KB at `surface` depth) and answers queries in a few milliseconds.
+- **Safe for private repos**: You pick how deep the pack goes. At `surface` depth, Lore strips out all function bodies and internal file paths, keeping only docs, UI labels, public routes, config keys, and error messages.
+- **Drop-in loading**: Drop new `.lore` files into `resources/` while the server is running and they show up on `/v1/models` automatically. Pass `"model": "auto"` to search across everything in `resources/`, or pick a specific pack name.
+- **Runs on a weak CPU**: Works without an LLM at all (`extractive` mode), or pairs with a small 2-thread CPU model (`Qwen2.5-1.5B` or `Qwen2.5-0.5B`) via `llama.cpp` to write short, cited answers.
+- **Encrypted at rest**: If you're storing or shipping private packs, you can seal them with hybrid post-quantum + traditional encryption (`ML-KEM-768` + `X25519` + `XChaCha20-Poly1305`) or a passphrase (`Argon2id`). Lore decrypts them in memory only.
+
+---
+
+## Quick Start
+
+### Build
+
+Requires Rust (`cargo build --release`). No C/C++ build tools needed:
+
+```sh
+cargo build --release
+```
+
+Prebuilt binaries for Linux, Windows, and macOS (plus a container image on `ghcr.io`) are also built by GitHub Actions on tagged releases.
+
+### Pack a repository
+
+```sh
+# Open-source repo (docs, UI, config, and production code)
+lore pack ../my-project -o resources/my-project.lore
+
+# Private repo (docs + public UI/routes/configs only, no code bodies or file paths)
+lore pack ../private-app --depth surface -o resources/private-app.lore
+
+# Check what actually ended up in the pack
+lore audit resources/private-app.lore
+```
+
+You can also pass extra docs, OpenAPI specs, or GitHub Discussions Q&A exports:
+
+```sh
+lore pack ../my-project --docs ./openapi.json --docs ./discussions.json
+```
+
+### Query from the CLI
+
+```sh
+lore list
+lore inspect resources/my-project.lore
+lore search "Where are BIOS files stored by default?"
+lore ask "How many players can join a netplay room?"
+```
+
+### Run the API server
+
+Without an LLM (instant extractive excerpts + citations):
+
+```sh
+lore serve --resources ./resources --mode extractive
+```
+
+With a local CPU model:
+
+```sh
+# Downloads Qwen2.5-1.5B-Instruct Q4_K_M (~1 GB). Use --preset tiny for 0.5B (~470 MB).
+lore download-model --preset small
+lore serve --resources ./resources --spawn-llama
+```
+
+Or with Docker Compose (runs `lore` alongside a 2-CPU `llama.cpp` container):
+
+```sh
+lore download-model --preset small
+docker compose up --build -d
+```
+
+Point **llmanywhere** or your bot at `http://127.0.0.1:8080/v1`. Set `LORE_API_KEY` if you want Bearer token auth.
+
+---
+
+## Choosing a pack depth (`--depth`)
+
+| Depth | Best for | What's inside | Default citations |
+| :--- | :--- | :--- | :--- |
+| `docs` | Closed-source apps with good docs | Markdown/text docs, OpenAPI specs, Q&A JSON | `logical` (`Docs > Overview`) |
+| `surface` | Private repos running public bots | Docs, UI text/placeholders, public routes, `Clamp` limits, log/error messages, public config keys (no code bodies or file paths) | `logical` (`UI > Netplay`) |
+| `contracts` | Closed-source SDKs or APIs | Everything in `surface` plus public types and function signatures (no function bodies) | `module` (`SaveClient :: Upload`) |
+| `source` | Open-source projects *(default)* | Docs, UI, configs, and production source code (skips tests) | `exact` (`path:line` or GitHub link) |
+| `deep` | Internal team/contributor bots | Everything in `source` plus test suites and CI workflows | `exact` (`path:line`) |
+
+To customize exclusions, redactions, bot tone, or topics the bot should refuse, drop a `lore.toml` (see [examples/lore.toml](examples/lore.toml)) or `.loreignore` into your repo root. Secrets like `.env` files, private keys, API tokens, JWTs, and high-entropy string literals are scrubbed automatically during packing.
+
+---
+
+## Encrypting private packs
+
+If you don't want `.lore` files sitting on disk in plaintext:
+
+```sh
+# Generate a hybrid ML-KEM-768 + X25519 keypair (creates bot.key and bot.key.pub)
+lore keygen -o bot.key
+
+# Encrypt the pack for that key
+lore pack ../private-app --depth surface --encrypt-to bot.key.pub -o resources/private.lore
+
+# Audit and serve in memory using the secret key
+lore audit resources/private.lore --identity bot.key
+lore serve --resources ./resources --identity bot.key
+```
+
+You can also encrypt with a passphrase (`--encrypt-passphrase`) and unlock with `--passphrase` or `LORE_PASSPHRASE`. Encrypted and unencrypted `.lore` files can sit in `resources/` together.
+
+---
+
+## Tests and benchmarks
+
+```sh
+cargo test
+lore eval --cases eval/cases.json --pack jellyemu
+lore eval --cases eval/exploratory.json --pack jellyemu
+```
+
+On the 244-file JellyEmu repo:
+- Pack size: `1.39 MB` at `--depth source` (`283 KB` at `--depth surface`) vs `15.22 MB` for the old SQLite FTS5 index.
+- Exploratory benchmark (`eval/exploratory.json`): `12/12` at ~5.7 ms median latency.
+- Regression benchmark (`eval/cases.json`): `19/21` with zero hardcoded FAQ rules (`21/21` with [examples/jellyemu.facts.json](examples/jellyemu.facts.json)) at ~4.9 ms median latency.

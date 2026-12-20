@@ -1,0 +1,17 @@
+[
+  {
+    "match_all": [["retroachievements"], ["link", "account", "username", "api key", "connect"]],
+    "answer": "Enter your RetroAchievements username and Web API key in JellyEmu Client Settings.",
+    "anchors": [
+      ["frontend/src/player/components/InGameAchievementsModal.tsx", "Link your RetroAchievements username and Web API key in JellyEmu Client Settings"]
+    ]
+  },
+  {
+    "match_all": [["igdb"], ["credential", "client", "twitch", "key", "metadata"]],
+    "answer": "For IGDB metadata, supply a Twitch Client ID and Twitch Client Secret from your Twitch developer application.",
+    "anchors": [
+      ["Configuration/tabs/SettingsTab.html", "Twitch Client ID"],
+      ["Configuration/tabs/SettingsTab.html", "Twitch Client Secret"]
+    ]
+  }
+]

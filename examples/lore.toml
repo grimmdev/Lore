@@ -1,0 +1,25 @@
+# Example lore.toml: drop into any private or open-source repository root
+# to configure pack depth, IP protection, and FAQ bot behavior.
+
+title = "MyProject"
+depth = "surface"              # docs | surface | contracts | source | deep
+cite = "logical"               # exact | file-only | module | logical | none
+tone = "concise-support"       # concise-support | technical | friendly
+escalation = "Open a support ticket at https://support.example.com if you need account help."
+scrub_internal_hosts = true
+
+exclude = [
+  "src/licensing/**",
+  "src/billing_internal/**",
+  "internal/**"
+]
+
+redact_patterns = [
+  ".corp.example.internal",
+  "INTERNAL_SALT_"
+]
+
+refuse_topics = [
+  "license keygen",
+  "bypass activation"
+]

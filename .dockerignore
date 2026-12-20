@@ -1,0 +1,8 @@
+.git
+target
+models
+resources/*.lore
+resources/*.zik
+data
+.env
+*.local.json

@@ -1,0 +1,134 @@
+name: CI & Release
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary & run unit/integration tests
+        run: |
+          cargo test --verbose
+          cargo build --release
+
+      - name: Checkout reference corpus for depth, audit & FAQ retrieval benchmarks
+        uses: actions/checkout@v4
+        with:
+          repository: Jellyfin-PG/JellyEmu
+          ref: 9e54da13469fba4e78ed6c46682a22f3822502a2
+          path: sample-corpus
+          persist-credentials: false
+
+      - name: Verify proprietary surface depth & security audit
+        run: |
+          ./target/release/lore pack sample-corpus --depth surface -o /tmp/jellyemu-surface.lore
+          ./target/release/lore audit /tmp/jellyemu-surface.lore
+
+      - name: Compile open-source .lore pack, audit & evaluate
+        run: |
+          ./target/release/lore pack sample-corpus --depth source -o resources/jellyemu.lore
+          ./target/release/lore audit resources/jellyemu.lore
+          ./target/release/lore inspect resources/jellyemu.lore
+          ./target/release/lore eval --cases eval/cases.json --pack jellyemu --min-score 0.9
+          ./target/release/lore eval --cases eval/exploratory.json --pack jellyemu --min-score 0.9
+
+      - name: Validate Compose & distroless container runtime
+        env:
+          LORE_MODE: extractive
+          LORE_IMAGE: lore:ci
+          LORE_HOST_PORT: "18080"
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          docker build --tag lore:ci .
+          docker run --rm lore:ci --help
+          trap 'docker compose logs lore; docker compose down -v' EXIT
+          docker compose up -d --no-deps --no-build lore
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:18080/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health
+          ./target/release/lore eval --url http://127.0.0.1:18080 --cases eval/cases.json --pack jellyemu --min-score 0.9
+
+  binaries:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: lore-linux-x86_64
+            bin: target/x86_64-unknown-linux-gnu/release/lore
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: lore-windows-x86_64.exe
+            bin: target/x86_64-pc-windows-msvc/release/lore.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: lore-macos-arm64
+            bin: target/aarch64-apple-darwin/release/lore
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build native release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Stage binary artifact
+        shell: bash
+        run: cp "${{ matrix.bin }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require release tags to point to main history
+        if: startsWith(github.ref, 'refs/tags/')
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Build and push container image
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPOSITORY,,}"
+          tag=latest
+          if [[ "$REF_TYPE" == tag ]]; then
+            tag="$REF_NAME"
+            [[ "$tag" =~ ^v[0-9][A-Za-z0-9_.-]*$ ]]
+          fi
+          docker build --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" -t "$image:$tag" .
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
+          docker push "$image:$tag"

@@ -1,0 +1,12 @@
+/target/
+/data/
+/models/
+/resources/*.lore
+/resources/*.lore.tmp
+/resources/*.zik
+/resources/*.zik.tmp
+.env
+*.key
+*.local.json
+__pycache__/
+*.pyc

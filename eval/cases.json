@@ -1,0 +1,149 @@
+[
+  {
+    "id": "project-purpose",
+    "question": "What is JellyEmu meant to add to a Jellyfin server?",
+    "sources": ["README.md"],
+    "any_terms": [["games", "roms"], ["import", "manage"], ["play", "emulate"], ["share"]],
+    "abstain": false
+  },
+  {
+    "id": "documented-server-versions",
+    "question": "Which Jellyfin server versions does the JellyEmu README say it is built for?",
+    "sources": ["README.md"],
+    "any_terms": [["10.11"], ["12"]],
+    "abstain": false
+  },
+  {
+    "id": "emulation-foundation",
+    "question": "What emulation toolkit is JellyEmu built on top of?",
+    "sources": ["README.md", "docs/CONSOLE_INPUT_MAPPINGS.md"],
+    "any_terms": [["retrokit"]],
+    "abstain": false
+  },
+  {
+    "id": "bios-default",
+    "question": "I left the custom BIOS folder blank. Where on the Jellyfin server does JellyEmu look for BIOS files?",
+    "sources": ["frontend/src/config/tabs/settings/BiosSection.tsx", "Services/JellyEmuBiosService.cs", "Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["jellyemu-bios"], ["datapath", "data path", "data directory", "data folder"]],
+    "abstain": false
+  },
+  {
+    "id": "bios-checksums",
+    "question": "Which checksum algorithms does the JellyEmu BIOS settings page say are used, and which BIOS database are they checked against?",
+    "sources": ["Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["md5"], ["sha1", "sha-1"], ["libretro"]],
+    "abstain": false
+  },
+  {
+    "id": "netplay-stun-fallback",
+    "question": "What exact default public STUN relay is displayed in the WebRTC Netplay settings when no custom relay is configured?",
+    "sources": ["frontend/src/config/tabs/settings/NetplaySection.tsx"],
+    "any_terms": [["stun:stun.l.google.com:19302"]],
+    "abstain": false
+  },
+  {
+    "id": "netplay-multiline",
+    "question": "How should I enter several custom STUN and TURN URLs in the WebRTC Netplay settings textarea?",
+    "sources": ["frontend/src/config/tabs/settings/NetplaySection.tsx", "Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["one per line", "one url per line", "one server per line", "line-separated", "separate line", "new line", "newline"]],
+    "abstain": false
+  },
+  {
+    "id": "romm-credentials",
+    "question": "What connection information does the admin need to provide when enabling Romm integration?",
+    "sources": ["frontend/src/config/tabs/settings/RommSection.tsx"],
+    "any_terms": [["url", "server address"], ["username", "user name"], ["password"]],
+    "abstain": false
+  },
+  {
+    "id": "romm-sync",
+    "question": "Besides save states, what kinds of information can JellyEmu sync or report to Romm?",
+    "sources": ["frontend/src/config/tabs/settings/RommSection.tsx"],
+    "any_terms": [["playtime", "play time", "play history"], ["collection"], ["screenshot"]],
+    "abstain": false
+  },
+  {
+    "id": "retroachievements-link",
+    "question": "What do I need to enter to link my RetroAchievements account, and where do I enter it?",
+    "sources": ["frontend/src/player/components/InGameAchievementsModal.tsx"],
+    "any_terms": [["client settings"], ["username", "user name"], ["web api key", "api key"]],
+    "abstain": false
+  },
+  {
+    "id": "igdb-credentials",
+    "question": "Which two credentials does JellyEmu request for IGDB game metadata, and which service issues them?",
+    "sources": ["Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["client id"], ["client secret"], ["twitch"]],
+    "abstain": false
+  },
+  {
+    "id": "ui-injection-toggle",
+    "question": "Which plugin handles Jellyfin web UI injection when the Use Loom Injector switch is on, and which handles it when it is off?",
+    "sources": ["Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["loom"], ["file transformation", "file-transformation"]],
+    "abstain": false
+  },
+  {
+    "id": "screenshot-default",
+    "question": "How does JellyEmu deliver in-game screenshots by default if I have not selected a Jellyfin Photos Library?",
+    "sources": ["Configuration/tabs/SettingsTab.html"],
+    "any_terms": [["download"], ["browser"]],
+    "abstain": false
+  },
+  {
+    "id": "pico8-cart-formats",
+    "question": "Which filename formats does JellyEmu recognize as PICO-8 cartridges, including packaged ones?",
+    "sources": ["RomExtensions.cs"],
+    "any_terms": [[".p8"], [".p8.png"], [".zip", "zip archive", "zip file"]],
+    "abstain": false
+  },
+  {
+    "id": "save-api-default-slot",
+    "question": "When a binary save state is uploaded via the JellyEmu save API without a slot parameter, which slot does it use?",
+    "sources": ["Controllers/JellyEmuSaveController.cs"],
+    "any_terms": [["slot 1", "first slot", "slot one"]],
+    "abstain": false
+  },
+  {
+    "id": "ps2-fallback-select",
+    "question": "According to the console input reference, which keyboard key does the Play! PS2 adapter use for Select?",
+    "sources": ["docs/CONSOLE_INPUT_MAPPINGS.md"],
+    "any_terms": [["backspace"]],
+    "abstain": false
+  },
+  {
+    "id": "retropad-bottom-mapping",
+    "question": "What exact RetroPad configuration key represents the bottom face button (ACTION_DOWN) in JellyEmu's console input reference?",
+    "sources": ["docs/CONSOLE_INPUT_MAPPINGS.md"],
+    "any_terms": [["input_player1_b"]],
+    "abstain": false
+  },
+  {
+    "id": "unknown-next-release-date",
+    "question": "What is the confirmed public release date for the next stable JellyEmu version?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  },
+  {
+    "id": "unknown-user-storage-usage",
+    "question": "Exactly how many gigabytes of JellyEmu save states are on my personal Jellyfin server right now?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  },
+  {
+    "id": "unknown-paid-support-sla",
+    "question": "How many hours does the JellyEmu team guarantee for responding to a severity-one support ticket under its paid enterprise SLA?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  },
+  {
+    "id": "unknown-jellycloud-fleet-metrics",
+    "question": "What was the median frame rate across all JellyEmu users in the JellyCloud fleet last weekend?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  }
+]

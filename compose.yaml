@@ -1,0 +1,71 @@
+services:
+  lore:
+    build: .
+    image: ${LORE_IMAGE:-lore:local}
+    environment:
+      LORE_BIND: 0.0.0.0
+      LORE_PORT: "8080"
+      LORE_RESOURCES: /resources
+      LORE_API_KEY: ${LORE_API_KEY:-}
+      LORE_MODEL: ${LORE_MODEL:-auto}
+      LORE_MODE: ${LORE_MODE:-auto}
+      LORE_AUTO_SYNTHESIZE: ${LORE_AUTO_SYNTHESIZE:-1}
+      LORE_LLM_TIMEOUT: ${LORE_LLM_TIMEOUT:-8}
+      LLAMA_URL: http://llama:8080
+      LLAMA_MODEL: ${LLAMA_MODEL:-lore-cpu}
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    ports:
+      - "127.0.0.1:${LORE_HOST_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ${LORE_RESOURCES_DIR:-./resources}
+        target: /resources
+        read_only: true
+    depends_on:
+      - llama
+    networks:
+      - default
+      - inference
+
+  llama:
+    image: ${LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    cpus: 2.0
+    command:
+      - --model
+      - "/models/${LLAMA_GGUF:-qwen2.5-1.5b-instruct-q4_k_m.gguf}"
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --threads
+      - "2"
+      - --threads-batch
+      - "2"
+      - --poll
+      - "0"
+      - --poll-batch
+      - "0"
+      - --ctx-size
+      - "2048"
+      - --parallel
+      - "1"
+      - --n-gpu-layers
+      - "0"
+      - --alias
+      - "${LLAMA_MODEL:-lore-cpu}"
+    volumes:
+      - type: bind
+        source: ${LLAMA_MODELS_DIR:-./models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - inference
+
+networks:
+  inference:
+    internal: true

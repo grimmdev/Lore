@@ -1,0 +1,86 @@
+[
+  {
+    "id": "heldout-streamu-pairing",
+    "question": "Which Streamu configuration file should receive the pairing token generated in JellyEmu?",
+    "sources": ["frontend/src/config/tabs/settings/StreamuSection.tsx"],
+    "any_terms": [["streamu.toml"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-cheat-cache",
+    "question": "How long does JellyEmu keep the parsed game cheats in its disk cache?",
+    "sources": ["Controllers/JellyEmuCheatController.cs"],
+    "any_terms": [["7 days", "7 day", "seven days", "one week", "a week"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-multi-disc-playlist",
+    "question": "Which playlist extension does JellyEmu recognize for swapping discs in a multi-disc game?",
+    "sources": ["Controllers/JellyEmuPlaylistController.cs"],
+    "any_terms": [[".j3u"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-playtime-permissions",
+    "question": "What privileges are required to call the endpoint that returns aggregated playtime for all users?",
+    "sources": ["Controllers/JellyEmuPlaytimeController.cs"],
+    "any_terms": [["admin", "administrator", "administrative"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-retroarch-sync-protocol",
+    "question": "Name the protocol used by the RetroArch Cloud Sync driver in JellyEmu.",
+    "sources": ["Controllers/RetroArchCloudSyncController.cs"],
+    "any_terms": [["webdav", "web dav"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-3ds-header-flag",
+    "question": "Which header flag must be set so Azahar can recognize a 3DS ROM that was decrypted but is still marked encrypted?",
+    "sources": ["Utilities/N3dsRomInspector.cs"],
+    "any_terms": [["nocrypto", "no crypto"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-netplay-room-size",
+    "question": "When a JellyEmu multiplayer room is created, how small and how large can its player limit be?",
+    "sources": ["Services/JellyEmuNetplayService.cs"],
+    "any_terms": [["2", "two"], ["8", "eight"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-marketplace-library-scan",
+    "question": "After the Marketplace downloads a ROM into the library folder, what does JellyEmu trigger so Jellyfin can discover it?",
+    "sources": ["Controllers/JellyEmuMarketplaceController.cs"],
+    "any_terms": [["library scan", "scan of the library", "rescan the library", "rescans the library", "library rescan"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-online-updater-directory-index",
+    "question": "What special filename would a RetroArch Online Updater client request to get one downloadable ROM filename per line for a system?",
+    "sources": ["Controllers/RetroArchAssetsController.cs", "Configuration/tabs/ApiTab.html"],
+    "any_terms": [[".index"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-steamgriddb-artwork",
+    "question": "Which metadata provider in the scraper settings is described as offering grids and logos?",
+    "sources": ["frontend/src/config/tabs/settings/ScrapersSection.tsx"],
+    "any_terms": [["steamgriddb", "steam grid db"]],
+    "abstain": false
+  },
+  {
+    "id": "heldout-unknown-bigquery-export",
+    "question": "Which Google BigQuery dataset and table should I configure for JellyEmu's built-in automatic playtime export?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  },
+  {
+    "id": "heldout-unknown-saml-descriptor",
+    "question": "What exact SAML Assertion Consumer Service URL should I register in Okta for JellyEmu’s own enterprise single sign-on?",
+    "sources": [],
+    "any_terms": [],
+    "abstain": true
+  }
+]

@@ -1,0 +1,71 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Lore: Test",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$rustc"],
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "Lore: Build Release Binary",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--release"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": ["$rustc"],
+      "group": { "kind": "build", "isDefault": true }
+    },
+    {
+      "label": "Lore: Download CPU Model (1.5B small)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "--release", "--", "download-model", "--preset", "small"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lore: Serve API (Watch resources/)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "--release", "--", "serve"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lore: Audit Loaded Packs",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "--release", "--", "list"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lore: Evaluate Benchmarks",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "--release", "--", "eval"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lore: Compose Up",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "up", "--build", "-d"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Lore: Compose Down",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "down"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}
