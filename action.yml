@@ -3,7 +3,7 @@ description: "Compile a repository and docs into a depth-controlled, audited .lo
 author: "grimmdev"
 branding:
   icon: "book-open"
-  color: "amber"
+  color: "orange"
 
 inputs:
   source:
