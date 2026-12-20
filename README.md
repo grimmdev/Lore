@@ -4,6 +4,8 @@
 
 # Lore
 
+Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code? Lore packs any repo into a single encrypted, zero-database .lore file and runs a fast, citation-backed FAQ bot on CPU via CLI, Discord, Slack, MCP, or OpenAI API.
+
 Interactive docs and animated preview: [docs/index.html](docs/index.html)
 
 Lore turns a code repository and its docs into a small, portable `.lore` file so a lightweight CPU model can answer project questions accurately.
