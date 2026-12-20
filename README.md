@@ -4,6 +4,13 @@
 
 # Lore
 
+[![Version](https://img.shields.io/github/v/release/grimmdev/Lore?label=version&color=f59e0b)](https://github.com/grimmdev/Lore/releases)
+[![CI](https://github.com/grimmdev/Lore/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/grimmdev/Lore/actions/workflows/ci.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Lore%20Pack-f59e0b?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/lore-pack)
+[![Container](https://img.shields.io/badge/ghcr.io-lore%20%7C%20lore--mcp-2496ED?logo=docker&logoColor=white)](https://github.com/grimmdev/Lore/pkgs/container/lore)
+[![Live Demo](https://img.shields.io/badge/demo-grimmdev.github.io%2FLore-10b981)](https://grimmdev.github.io/Lore/)
+[![License](https://img.shields.io/github/license/grimmdev/Lore)](LICENSE)
+
 > Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code?
 
 **See the workflow in action:** [Live Interactive Demo](https://grimmdev.github.io/Lore/). Watch how Lore turns a repo from `lore pack` and `lore audit` straight into live Discord, API, and MCP answers in milliseconds, so repeated support questions stop eating up engineering time.
