@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "lore": {
+      "command": "lore",
+      "args": ["mcp", "--resources", "./resources"],
+      "env": {
+        "LORE_MODE": "extractive"
+      }
+    },
+    "lore-docker": {
+      "command": "docker",
+      "args": [
+        "run",
+        "-i",
+        "--rm",
+        "-v",
+        "${workspaceFolder}/resources:/resources:ro",
+        "ghcr.io/grimmdev/lore:latest",
+        "mcp",
+        "--resources",
+        "/resources"
+      ]
+    }
+  }
+}

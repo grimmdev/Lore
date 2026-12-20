@@ -75,13 +75,13 @@ impl PackRegistry {
         credentials: DecryptCredentials,
     ) -> Result<Self, String> {
         if !resources_dir.exists() {
-            fs::create_dir_all(&resources_dir).map_err(|e| {
-                format!(
-                    "Failed to create resources folder '{}': {}",
+            if let Err(e) = fs::create_dir_all(&resources_dir) {
+                eprintln!(
+                    "Warning: cannot create resources folder '{}' ({}); starting with 0 packs",
                     resources_dir.display(),
                     e
-                )
-            })?;
+                );
+            }
         }
         let reg = Self {
             resources_dir,
@@ -94,7 +94,9 @@ impl PackRegistry {
                 generation: 0,
             }),
         };
-        reg.force_reload()?;
+        if reg.resources_dir.exists() {
+            reg.force_reload()?;
+        }
         Ok(reg)
     }
 

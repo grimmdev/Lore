@@ -1,0 +1,39 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.grimmdev/lore",
+  "description": "Depth-controlled, post-quantum encrypted .lore knowledge pack FAQ & code search MCP server.",
+  "repository": {
+    "url": "https://github.com/grimmdev/Lore",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/grimmdev/lore:latest",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "LORE_RESOURCES",
+          "description": "Directory containing .lore knowledge packs",
+          "isRequired": false,
+          "default": "/resources"
+        },
+        {
+          "name": "LORE_IDENTITY",
+          "description": "Optional path to hybrid ML-KEM-768 + X25519 secret key for encrypted packs",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "LORE_PASSPHRASE",
+          "description": "Optional passphrase for Argon2id-encrypted .lore packs",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

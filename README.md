@@ -140,7 +140,7 @@ You can run the same `resources/` folder in whichever mode fits your workflow:
 
 - **CLI**: `lore search "..."` or `lore ask "..."`
 - **OpenAI HTTP API + Web Inspector (`/ui`)**: `lore serve --resources ./resources` (includes `/v1/chat/completions`, `/v1/models`, `/v1/gaps`, one-click `/v1/gaps/promote` FAQ promotion, and `/ui`)
-- **MCP Server (Claude Desktop, Cursor, Antigravity, VS Code)**: `lore mcp --resources ./resources`
+- **MCP Server (Claude Desktop, Cursor, Antigravity, VS Code)**: `lore mcp --resources ./resources` (includes [server.json](server.json) for MCP registries, [examples/mcp.json](examples/mcp.json) client config, and [skills/lore-faq/SKILL.md](skills/lore-faq/SKILL.md) for agent skills)
 - **Bot Mode**:
   - Discord Gateway bot: `lore bot --discord-token $DISCORD_BOT_TOKEN --resources ./resources`
   - Slack / Mattermost / generic HTTP webhook bot: `lore bot --bind 127.0.0.1 --port 8090`

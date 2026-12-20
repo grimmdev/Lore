@@ -59,6 +59,8 @@ jobs:
           set -euo pipefail
           docker compose config --quiet
           docker build --tag lore:ci .
+          docker build -f Dockerfile.mcp --tag lore-mcp:ci .
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | docker run -i --rm lore-mcp:ci | grep -q '"ask_pack"'
           docker run --rm lore:ci --help
           trap 'docker compose logs lore; docker compose down -v' EXIT
           docker compose up -d --no-deps --no-build lore
@@ -147,5 +149,7 @@ jobs:
             [[ "$tag" =~ ^v[0-9][A-Za-z0-9_.-]*$ ]]
           fi
           docker build --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" -t "$image:$tag" .
+          docker build -f Dockerfile.mcp --label "org.opencontainers.image.source=https://github.com/$REPOSITORY" -t "${image}-mcp:$tag" .
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
           docker push "$image:$tag"
+          docker push "${image}-mcp:$tag"
