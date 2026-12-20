@@ -1,0 +1,167 @@
+name: "Lore Pack"
+description: "Compile a repository and docs into a depth-controlled, audited .lore knowledge pack"
+author: "grimmdev"
+branding:
+  icon: "book-open"
+  color: "amber"
+
+inputs:
+  source:
+    description: "Source directory, Git URL, or documentation URL to pack"
+    required: false
+    default: "."
+  output:
+    description: "Output .lore file path (defaults to resources/<repo>.lore)"
+    required: false
+    default: ""
+  name:
+    description: "Pack slug / model ID"
+    required: false
+    default: ""
+  title:
+    description: "Human-readable project title"
+    required: false
+    default: ""
+  depth:
+    description: "Depth tier: docs | surface | contracts | source | deep"
+    required: false
+    default: "source"
+  cite:
+    description: "Citation policy: exact | file-only | module | logical | none"
+    required: false
+    default: ""
+  docs:
+    description: "Optional extra doc, PDF, OpenAPI, or Q&A file path"
+    required: false
+    default: ""
+  policy:
+    description: "Optional path to lore.toml policy manifest"
+    required: false
+    default: ""
+  github-issues:
+    description: "Include GitHub Issues as FAQ cards: closed | open | all | none"
+    required: false
+    default: ""
+  github-releases:
+    description: "Include GitHub Releases changelog notes (true/false)"
+    required: false
+    default: "false"
+  github-discussions:
+    description: "Include answered GitHub Discussions (true/false)"
+    required: false
+    default: "false"
+  github-token:
+    description: "GitHub token for Issues/Discussions/Releases or private repos"
+    required: false
+    default: "${{ github.token }}"
+  encrypt-to:
+    description: "Optional hybrid PQC public key (.pub) to encrypt the pack"
+    required: false
+    default: ""
+  sign-key:
+    description: "Optional hybrid PQC signing private key (.key) to sign the pack"
+    required: false
+    default: ""
+  audit:
+    description: "Run 'lore audit' on the generated pack (true/false)"
+    required: false
+    default: "true"
+  version:
+    description: "Lore release tag to download (e.g. 'latest', 'v1.0.0', or 'source' to build from action repo)"
+    required: false
+    default: "latest"
+
+outputs:
+  pack-path:
+    description: "Path to the compiled .lore pack"
+    value: ${{ steps.run-lore.outputs.pack-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve and run Lore
+      id: run-lore
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_DEPTH: ${{ inputs.depth }}
+        INPUT_CITE: ${{ inputs.cite }}
+        INPUT_DOCS: ${{ inputs.docs }}
+        INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_GH_ISSUES: ${{ inputs.github-issues }}
+        INPUT_GH_RELEASES: ${{ inputs.github-releases }}
+        INPUT_GH_DISCUSSIONS: ${{ inputs.github-discussions }}
+        INPUT_ENCRYPT_TO: ${{ inputs.encrypt-to }}
+        INPUT_SIGN_KEY: ${{ inputs.sign-key }}
+        INPUT_AUDIT: ${{ inputs.audit }}
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+        REPO_NAME: ${{ github.event.repository.name }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        COMMIT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+
+        OS="$(uname -s)"
+        case "$OS" in
+          Linux*)  ASSET="lore-linux-x86_64"; BIN_NAME="lore" ;;
+          Darwin*) ASSET="lore-macos-arm64"; BIN_NAME="lore" ;;
+          MINGW*|MSYS*|CYGWIN*) ASSET="lore-windows-x86_64.exe"; BIN_NAME="lore.exe" ;;
+          *) echo "Unsupported OS: $OS" >&2; exit 1 ;;
+        esac
+
+        LORE_BIN="${RUNNER_TEMP}/lore-bin/${BIN_NAME}"
+        mkdir -p "$(dirname "$LORE_BIN")"
+
+        DOWNLOADED=false
+        if [[ "$INPUT_VERSION" != "source" ]]; then
+          if [[ "$INPUT_VERSION" == "latest" ]]; then
+            DL_URL="https://github.com/grimmdev/Lore/releases/latest/download/${ASSET}"
+          else
+            DL_URL="https://github.com/grimmdev/Lore/releases/download/${INPUT_VERSION}/${ASSET}"
+          fi
+          if curl -fsSL -L "$DL_URL" -o "$LORE_BIN" 2>/dev/null; then
+            chmod +x "$LORE_BIN"
+            DOWNLOADED=true
+          fi
+        fi
+
+        if [[ "$DOWNLOADED" != "true" ]]; then
+          echo "Building lore from action source (${ACTION_PATH})..."
+          cargo build --release --manifest-path "${ACTION_PATH}/Cargo.toml"
+          cp "${ACTION_PATH}/target/release/${BIN_NAME}" "$LORE_BIN"
+          chmod +x "$LORE_BIN"
+        fi
+
+        SLUG="${INPUT_NAME:-${REPO_NAME:-project}}"
+        SLUG="$(printf '%s' "$SLUG" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//')"
+        OUT_PATH="${INPUT_OUTPUT:-resources/${SLUG}.lore}"
+        mkdir -p "$(dirname "$OUT_PATH")"
+
+        ARGS=("$INPUT_SOURCE" "--depth" "$INPUT_DEPTH" "-o" "$OUT_PATH")
+        [[ -n "$INPUT_NAME" ]] && ARGS+=("--name" "$INPUT_NAME")
+        [[ -n "$INPUT_TITLE" ]] && ARGS+=("--title" "$INPUT_TITLE")
+        [[ -n "$INPUT_CITE" ]] && ARGS+=("--cite" "$INPUT_CITE")
+        [[ -n "$INPUT_DOCS" ]] && ARGS+=("--docs" "$INPUT_DOCS")
+        [[ -n "$INPUT_POLICY" ]] && ARGS+=("--policy" "$INPUT_POLICY")
+        [[ -n "$INPUT_GH_ISSUES" ]] && ARGS+=("--github-issues" "$INPUT_GH_ISSUES")
+        [[ "$INPUT_GH_RELEASES" == "true" ]] && ARGS+=("--github-releases")
+        [[ "$INPUT_GH_DISCUSSIONS" == "true" ]] && ARGS+=("--github-discussions")
+        [[ -n "$INPUT_ENCRYPT_TO" ]] && ARGS+=("--encrypt-to" "$INPUT_ENCRYPT_TO")
+        [[ -n "$INPUT_SIGN_KEY" ]] && ARGS+=("--sign" "$INPUT_SIGN_KEY")
+
+        if [[ -d "$INPUT_SOURCE" ]]; then
+          ARGS+=("--repo-url" "$REPO_URL" "--ref" "$COMMIT_SHA")
+        fi
+
+        "$LORE_BIN" pack "${ARGS[@]}"
+
+        if [[ "$INPUT_AUDIT" == "true" && -z "$INPUT_ENCRYPT_TO" ]]; then
+          "$LORE_BIN" audit "$OUT_PATH"
+        fi
+
+        echo "pack-path=${OUT_PATH}" >> "$GITHUB_OUTPUT"

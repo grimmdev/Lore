@@ -170,6 +170,30 @@ docs = ["./manual.pdf"]
 lore sync examples/lore.workspace.toml
 ```
 
+### Build `.lore` packs automatically with GitHub Actions
+
+Any repository can compile and audit its `.lore` pack in CI using `uses: grimmdev/Lore@master` (defined in [action.yml](action.yml), with a full workflow template in [examples/github-action-pack.yml](examples/github-action-pack.yml)):
+
+```yaml
+- uses: actions/checkout@v4
+
+- name: Compile & audit .lore pack
+  id: lore
+  uses: grimmdev/Lore@master
+  with:
+    source: .
+    depth: source
+    github-issues: closed
+    github-releases: "true"
+
+- uses: actions/upload-artifact@v4
+  with:
+    name: lore-pack
+    path: ${{ steps.lore.outputs.pack-path }}
+```
+
+The action downloads the matching release binary (`lore-linux-x86_64`, `lore-windows-x86_64.exe`, or `lore-macos-arm64`) or builds from source automatically, attaches exact commit permalink citations (`--repo-url` and `--ref`), runs `lore audit`, and exposes `steps.<id>.outputs.pack-path`.
+
 ### Closing unanswered questions (`/ui` and `/v1/gaps/promote`)
 
 When `lore serve` runs, any question the bot abstains on is tracked in `GET /v1/gaps` and shown in the Web Inspector at `http://127.0.0.1:8080/ui`.

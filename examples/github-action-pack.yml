@@ -1,0 +1,32 @@
+# Copy to .github/workflows/lore-pack.yml in your repository
+name: Build Lore Knowledge Pack
+
+on:
+  push:
+    branches: [master, main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  lore-pack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile & audit .lore pack
+        id: lore
+        uses: grimmdev/Lore@master
+        with:
+          source: .
+          depth: source
+          github-issues: closed
+          github-releases: "true"
+
+      - name: Upload .lore pack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lore-pack
+          path: ${{ steps.lore.outputs.pack-path }}
