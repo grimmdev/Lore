@@ -33,12 +33,12 @@ jobs:
 
       - name: Verify proprietary surface depth & security audit
         run: |
-          ./target/release/lore pack sample-corpus --depth surface -o /tmp/jellyemu-surface.lore
+          ./target/release/lore pack sample-corpus --name jellyemu --title JellyEmu --depth surface -o /tmp/jellyemu-surface.lore
           ./target/release/lore audit /tmp/jellyemu-surface.lore
 
       - name: Compile open-source .lore pack, audit & evaluate
         run: |
-          ./target/release/lore pack sample-corpus --depth source -o resources/jellyemu.lore
+          ./target/release/lore pack sample-corpus --name jellyemu --title JellyEmu --depth source -o resources/jellyemu.lore
           ./target/release/lore audit resources/jellyemu.lore
           ./target/release/lore inspect resources/jellyemu.lore
           ./target/release/lore eval --cases eval/cases.json --pack jellyemu --min-score 0.9
@@ -57,7 +57,7 @@ jobs:
           trap 'docker compose logs lore; docker compose down -v' EXIT
           docker compose up -d --no-deps --no-build lore
           for attempt in {1..30}; do
-            if curl -fsS http://127.0.0.1:18080/health; then break; fi
+            if curl -fsS -o /dev/null http://127.0.0.1:18080/health; then break; fi
             sleep 1
           done
           curl -fsS http://127.0.0.1:18080/health
