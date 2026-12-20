@@ -6,9 +6,11 @@
 
 > Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code?
 
+**See the workflow in action:** [Live Interactive Demo (grimmdev.github.io/Lore)](https://grimmdev.github.io/Lore/). Watch how Lore turns a repo from `lore pack` and `lore audit` straight into live Discord, API, and MCP answers in milliseconds, so repeated support questions stop eating up engineering time.
+
 Most support bots either hallucinate, leak proprietary code, or need vector databases and GPU servers just to answer basic project questions.
 
-**Lore** compiles your repositories, PDFs, OpenAPI specs, and GitHub discussions into a single compressed `.lore` knowledge pack, with strict depth controls (`docs` up to `deep`) and optional post-quantum encryption so private code stays locked down. Drop packs into `resources/`, point a lightweight CPU model (or extractive mode) at them, and serve cited answers in ~4 ms through an OpenAI-compatible HTTP API (`/v1/chat/completions`), CLI, MCP server, or Discord/Slack bot.
+**Lore** streamlines that entire support loop: compile your repositories, PDFs, OpenAPI specs, and GitHub discussions into a single compressed `.lore` pack, lock down private code with depth controls (`docs` to `deep`) and post-quantum encryption, then serve cited answers in ~4 ms via CLI, OpenAI API, MCP, or Discord/Slack. Every closed issue and doc page becomes a fast, self-serve answer.
 
 ## Why `.lore` packs?
 
