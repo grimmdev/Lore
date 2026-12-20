@@ -4,19 +4,17 @@
 
 # Lore
 
-Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code? Lore packs any repo into a single encrypted, zero-database .lore file and runs a fast, citation-backed FAQ bot on CPU via CLI, Discord, Slack, MCP, or OpenAI API.
+> Ever wished your codebase, docs, and closed GitHub issues could answer support questions on their own without leaking private code?
 
 Interactive docs and animated preview: [docs/index.html](docs/index.html)
 
-**Have you ever wanted to turn buried docs, closed GitHub issues, and source code into instant, reliable answers without setting up vector databases or GPU servers?**
-
-Most support bots either hallucinate, leak proprietary code, or need heavy cloud infrastructure just to answer basic project questions.
+Most support bots either hallucinate, leak proprietary code, or need vector databases and GPU servers just to answer basic project questions.
 
 **Lore** compiles your repositories, PDFs, OpenAPI specs, and GitHub discussions into a single compressed `.lore` knowledge pack, with strict depth controls (`docs` up to `deep`) and optional post-quantum encryption so private code stays locked down. Drop packs into `resources/`, point a lightweight CPU model (or extractive mode) at them, and serve cited answers in ~4 ms through an OpenAI-compatible HTTP API (`/v1/chat/completions`), CLI, MCP server, or Discord/Slack bot.
 
 ## Why `.lore` packs?
 
-- **Small and fast**: A ~3.5 MB codebase with 240+ files packs down to ~1.4 MB (or ~280 KB at `surface` depth) and answers queries in a few milliseconds.
+- **Small and fast**: A ~3.3 MB codebase with 200+ files packs down to ~1.3 MB (or ~280 KB at `surface` depth) and answers queries in a few milliseconds.
 - **Safe for private repos**: You pick how deep the pack goes. At `surface` depth, Lore strips out all function bodies and internal file paths, keeping only docs, UI labels, public routes, config keys, and error messages.
 - **Drop-in loading**: Drop new `.lore` files into `resources/` while the server is running and they show up on `/v1/models` automatically. Pass `"model": "auto"` to search across everything in `resources/`, or pick a specific pack name.
 - **Runs on a weak CPU**: Works without an LLM at all (`extractive` mode), or pairs with a small 2-thread CPU model (`Qwen2.5-1.5B` or `Qwen2.5-0.5B`) via `llama.cpp` to write short, cited answers.
